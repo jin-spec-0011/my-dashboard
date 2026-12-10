@@ -623,11 +623,11 @@ App.frameAdmin = (function () {
     body.dataset.previewId = String(id);
     body.innerHTML = `<h3>🖼️ ${esc(photoDateText(id))}</h3><div class="frame-preview">불러오는 중...</div>
       <div class="frame-btn-row frame-nav-row">
-        <button type="button" class="btn-prof" ${hasPrev ? '' : 'disabled'} onclick="App.frameAdmin.previewStep(-1)">◀ 이전</button>
+        <button type="button" class="btn-prof frame-nav-close" onclick="App.frameAdmin.closeModal()">닫기</button>
         <span class="frame-nav-count">${idx >= 0 ? idx + 1 : '-'} / ${total}</span>
-        <button type="button" class="btn-prof" ${hasNext ? '' : 'disabled'} onclick="App.frameAdmin.previewStep(1)">다음 ▶</button>
-      </div>
-      <div class="frame-btn-row"><button type="button" class="btn-prof" onclick="App.frameAdmin.closeModal()">닫기</button></div>`;
+        <button type="button" class="btn-prof frame-nav-prev" ${hasPrev ? '' : 'disabled'} onclick="App.frameAdmin.previewStep(-1)">◀ 이전</button>
+        <button type="button" class="btn-save frame-nav-next" ${hasNext ? '' : 'disabled'} onclick="App.frameAdmin.previewStep(1)">다음 ▶</button>
+      </div>`;
     openModal();
     bindPreviewSwipe(body.querySelector('.frame-preview'));
 
