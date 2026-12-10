@@ -89,6 +89,11 @@
 
 .frame-preview { margin: 8px 0; text-align: center; font-size: 12px; color: var(--text-sub); }
 .frame-preview img { max-width: 100%; max-height: 60vh; border-radius: 8px; }
+.frame-preview { touch-action: pan-y; }
+.frame-nav-row { align-items: center; justify-content: space-between; flex-wrap: nowrap; }
+.frame-nav-row .btn-prof { flex: 1 1 0; width: auto; }
+.frame-nav-row .btn-prof:disabled { opacity: 0.35; }
+.frame-nav-count { flex: 0 0 auto; min-width: 64px; text-align: center; font-size: 13px; font-weight: 700; color: var(--text-sub); }
 
 #frame-modal .modal-card { max-height: 90vh; overflow-y: auto; }
 
