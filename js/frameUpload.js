@@ -558,30 +558,98 @@ App.frameAdmin = (function () {
     }
   }
 
+  /* 미리보기: 목록과 같은 최신순, 이전·다음 버튼 + 좌우 스와이프 */
+  const preview = { seq: 0, url: '' };
+
+  function previewIds() {
+    return Object.keys(state.index || {}).filter((id) => PHOTO_RE.test(id)).sort().reverse();
+  }
+
+  function releasePreviewUrl() {
+    if (preview.url) {
+      try { URL.revokeObjectURL(preview.url); } catch (e) { /* 이미 해제됨 */ }
+      preview.url = '';
+    }
+  }
+
+  function previewStep(delta) {
+    const body = document.getElementById('frameModalBody');
+    const cur = body && body.dataset ? body.dataset.previewId : '';
+    if (!cur) return;
+    const ids = previewIds();
+    let i = ids.indexOf(cur);
+    if (i < 0) {
+      /* 미리보던 사진이 삭제된 경우: 시간순 위치 기준으로 가장 가까운 사진 */
+      i = ids.findIndex((x) => x < cur);
+      if (i < 0) i = ids.length;
+      if (delta > 0) i -= 1;
+    }
+    const next = ids[i + delta];
+    if (next) previewPhoto(next);
+  }
+
+  function bindPreviewSwipe(box) {
+    if (!box) return;
+    let x0 = null;
+    let y0 = null;
+    box.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) { x0 = null; return; }
+      x0 = e.touches[0].clientX;
+      y0 = e.touches[0].clientY;
+    }, { passive: true });
+    box.addEventListener('touchend', (e) => {
+      if (x0 === null || !e.changedTouches || !e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - x0;
+      const dy = e.changedTouches[0].clientY - y0;
+      x0 = null;
+      if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy)) previewStep(dx < 0 ? 1 : -1);
+    }, { passive: true });
+  }
+
   async function previewPhoto(id) {
     if (!PHOTO_RE.test(String(id))) return;
     if (!state.key) { toast('⚠️ 키가 없어 미리 볼 수 없습니다.'); return; }
     const body = document.getElementById('frameModalBody');
     if (!body) return;
+
+    const seq = ++preview.seq;
+    releasePreviewUrl();
+    const ids = previewIds();
+    const idx = ids.indexOf(String(id));
+    const total = ids.length;
+    const hasPrev = idx > 0;
+    const hasNext = idx >= 0 && idx < total - 1;
+
+    body.dataset.previewId = String(id);
     body.innerHTML = `<h3>🖼️ ${esc(photoDateText(id))}</h3><div class="frame-preview">불러오는 중...</div>
+      <div class="frame-btn-row frame-nav-row">
+        <button type="button" class="btn-prof" ${hasPrev ? '' : 'disabled'} onclick="App.frameAdmin.previewStep(-1)">◀ 이전</button>
+        <span class="frame-nav-count">${idx >= 0 ? idx + 1 : '-'} / ${total}</span>
+        <button type="button" class="btn-prof" ${hasNext ? '' : 'disabled'} onclick="App.frameAdmin.previewStep(1)">다음 ▶</button>
+      </div>
       <div class="frame-btn-row"><button type="button" class="btn-prof" onclick="App.frameAdmin.closeModal()">닫기</button></div>`;
     openModal();
+    bindPreviewSwipe(body.querySelector('.frame-preview'));
+
     try {
       const snap = await ref(`blobs/${id}`).once('value');
+      if (seq !== preview.seq) return;
       const v = snap.val();
       if (!v || !v.iv || !v.ct) throw new Error('사진 데이터 없음');
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytesFromB64url(v.iv) }, state.key.key, bytesFromB64url(v.ct));
+      if (seq !== preview.seq) return;
       const url = URL.createObjectURL(new Blob([plain], { type: 'image/jpeg' }));
+      preview.url = url;
       const box = body.querySelector('.frame-preview');
       if (box) {
         box.innerHTML = '';
         const img = new Image();
         img.alt = '액자 사진';
-        img.onload = () => URL.revokeObjectURL(url);
         img.src = url;
         box.appendChild(img);
       }
     } catch (e) {
+      if (seq !== preview.seq) return;
       const box = body.querySelector('.frame-preview');
       if (box) box.textContent = '⚠️ 복호화 실패 (키가 다르거나 데이터 손상)';
     }
@@ -792,10 +860,15 @@ App.frameAdmin = (function () {
 
   function closeModal() {
     stopScan();
+    preview.seq += 1;
+    releasePreviewUrl();
     const m = document.getElementById('frame-modal');
     if (m) m.style.display = 'none';
     const body = document.getElementById('frameModalBody');
-    if (body) body.innerHTML = '';
+    if (body) {
+      body.innerHTML = '';
+      delete body.dataset.previewId;
+    }
   }
 
   /* ── 렌더링 ── */
@@ -961,7 +1034,7 @@ App.frameAdmin = (function () {
 
   return {
     show, render, createKey, showKeyQr, copyKey, openImport, submitImport, startScan, forgetKey,
-    uploadFiles, deletePhoto, previewPhoto, approveDevice, rejectDevice, saveDevice, removeDevice,
+    uploadFiles, deletePhoto, previewPhoto, previewStep, approveDevice, rejectDevice, saveDevice, removeDevice,
     saveOfflineText, closeModal, openCard, makeCard, togglePush
   };
 })();
