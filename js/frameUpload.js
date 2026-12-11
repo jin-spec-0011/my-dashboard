@@ -852,6 +852,71 @@ App.frameAdmin = (function () {
     </div>`;
   }
 
+  /* ── 홈 화면 "액자 키 상태" 조회 (읽기 전용 · 키 값은 표시하지 않음) ── */
+  function fmtSaved(ts) {
+    const n = Number(ts);
+    if (!n) return '-';
+    const t = new Date(n);
+    const p = (v) => String(v).padStart(2, '0');
+    return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;
+  }
+
+  function keyStatusHtml(server, local) {
+    const keyCheck = server && typeof server.keyCheck === 'string' ? server.keyCheck : '';
+    const serverKeyId = server && typeof server.keyId === 'string' ? server.keyId : '';
+    let badge = '';
+    let note = '';
+    if (!keyCheck) {
+      badge = '<span class="frame-st frame-st-none">⚪ 키 미생성</span>';
+      note = '서버에 가족 키가 없습니다. 진세 계정에서 가족 액자 화면의 "가족 키 만들기"로 만든 뒤 바로 백업하세요.';
+    } else if (!local) {
+      badge = '<span class="frame-st frame-st-warn">⚠️ 이 기기에 키 없음</span>';
+      note = '서버에는 키가 있지만 이 기기(이 앱)에는 저장돼 있지 않습니다. 키 QR 또는 OPL 백업 텍스트로 등록하세요. Safari 탭과 홈 화면 앱은 저장 공간이 서로 다릅니다.';
+    } else if (local.check !== keyCheck || (serverKeyId && local.keyId !== serverKeyId)) {
+      badge = '<span class="frame-st frame-st-bad">❌ 서버 키와 다름</span>';
+      note = '이 기기의 키가 서버의 키와 일치하지 않습니다. 최신 키로 다시 등록해야 사진을 올리거나 볼 수 있습니다.';
+    } else {
+      badge = '<span class="frame-st frame-st-ok">✅ 정상</span>';
+      note = local.exportable
+        ? '서버 키와 이 기기 키가 일치합니다. 이 기기는 키를 내보낼 수 있습니다 (QR·텍스트 백업 가능).'
+        : '서버 키와 이 기기 키가 일치합니다. 이 기기의 키는 내보낼 수 없습니다.';
+    }
+    const rows = [
+      ['서버 키 확인값', keyCheck ? `${keyCheck.slice(0, 8)} (${serverKeyId || '-'})` : '없음'],
+      ['이 기기 키 확인값', local && typeof local.check === 'string' ? `${local.check.slice(0, 8)} (${local.keyId || '-'})` : '없음'],
+      ['이 기기 저장 시각', local ? fmtSaved(local.savedAt) : '-'],
+      ['내보내기', local ? (local.exportable ? '가능' : '불가') : '-']
+    ].map((r) => `<div class="log-item"><div class="log-content"><span class="log-text">${esc(r[0])}</span><span class="log-time">${esc(r[1])}</span></div></div>`).join('');
+    return `
+      <h3>🔑 액자 키 상태 ${badge}</h3>
+      <p class="frame-note">${esc(note)}</p>
+      <div class="log-list">${rows}</div>
+      <p class="frame-note">키 값은 이 화면에 표시되지 않습니다. 사진 수·기기 연결 상태는 가족 액자 화면에서 확인하세요.</p>
+      <div class="frame-btn-row">
+        <button type="button" class="btn-save" onclick="App.frameAdmin.closeModal(); App.router.go('frame')">🖼️ 가족 액자 열기</button>
+        <button type="button" class="btn-prof" onclick="App.frameAdmin.closeModal()">닫기</button>
+      </div>`;
+  }
+
+  async function showKeyStatus() {
+    const body = document.getElementById('frameModalBody');
+    if (!body) { toast('⚠️ 상태 창을 열 수 없습니다.'); return; }
+    if (!CFG) { toast('⚠️ 액자 설정 파일을 불러오지 못했습니다.'); return; }
+    if (!db()) { toast('⚠️ 서버 연결을 기다리는 중입니다. 잠시 후 다시 눌러 주세요.'); return; }
+    body.innerHTML = '<h3>🔑 액자 키 상태</h3><p class="frame-note">확인 중...</p>';
+    openModal();
+    try {
+      const results = await Promise.all([
+        ref('settings').once('value').then((snap) => snap.val() || {}),
+        (async () => { await loadKey(); return state.key; })()
+      ]);
+      body.innerHTML = keyStatusHtml(results[0], results[1]);
+    } catch (e) {
+      console.warn('[Frame] 키 상태 조회 실패', e);
+      body.innerHTML = '<h3>🔑 액자 키 상태</h3><p class="frame-note">⚠️ 조회에 실패했습니다. 로그인 상태와 네트워크를 확인한 뒤 다시 시도하세요.</p><div class="frame-btn-row"><button type="button" class="btn-prof" onclick="App.frameAdmin.closeModal()">닫기</button></div>';
+    }
+  }
+
   /* ── 모달 ── */
   function openModal() {
     const m = document.getElementById('frame-modal');
@@ -1035,6 +1100,6 @@ App.frameAdmin = (function () {
   return {
     show, render, createKey, showKeyQr, copyKey, openImport, submitImport, startScan, forgetKey,
     uploadFiles, deletePhoto, previewPhoto, previewStep, approveDevice, rejectDevice, saveDevice, removeDevice,
-    saveOfflineText, closeModal, openCard, makeCard, togglePush
+    saveOfflineText, closeModal, openCard, makeCard, togglePush, showKeyStatus
   };
 })();
