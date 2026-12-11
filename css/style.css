@@ -190,7 +190,7 @@ button, input, select, textarea { font-family: inherit; }
 .profile-info-wrap { flex: 1; min-width: 0; overflow: hidden; }
 .profile-current-badge { font-size: 11.5px; font-weight: 800; color: #1e293b; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .device-tag { font-size: 9.5px; font-weight: 700; color: #2563eb; background: #eff6ff; padding: 1px 4px; border-radius: 4px; margin-left: 2px; }
-.profile-actions-wrap { display: flex; gap: 3px; flex-shrink: 0; }
+.profile-actions-wrap { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; flex-shrink: 0; max-width: 78%; }
 
 .btn-prof {
   border: 1px solid var(--border-color);
