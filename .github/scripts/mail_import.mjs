@@ -45,19 +45,19 @@ const KST_MS = 9 * 3600 * 1000;
 
 // ledger.js CONFIG 와 동일하게 유지
 const FIXED_KEYWORDS = ['이자', '차량', '관리비', '유류', '보험', '교육', '운동', '통신', '곗돈'];
-const LIVING_EXCLUSIONS = ['교육', '운동', '고정', '이자', '보험', '차량', '통신'];
+const LIVING_EXCLUSIONS = ['교육', '운동', '고정', '이자', '보험', '차량', '통신', '관리비', '유류', '곗돈'];
 
 // 가맹점/제목 → 세부분류(가계부 키워드). 위에서부터 첫 매칭 적용
 const CATEGORY_RULES = [
-  [/배달의민족|배민|요기요|쿠팡이츠|땡겨요/, '배달'],
+  [/배달의민족|배민|요기요|쿠팡이츠|땡겨요/, '외식'],
   [/스타벅스|투썸|이디야|메가커피|메가MGC|빽다방|폴바셋|블루보틀|컴포즈|starbucks|ドトール|タリーズ/i, '카페'],
-  [/이마트|홈플러스|롯데마트|코스트코|컬리|노브랜드|트레이더스|GS더프레시|하나로마트|오아시스마켓|イオン|スーパー/i, '마트'],
+  [/이마트|홈플러스|롯데마트|코스트코|컬리|노브랜드|트레이더스|GS더프레시|하나로마트|오아시스마켓|イオン|スーパー/i, '식비'],
   [/올리브영|다이소|ダイソー|ドラッグストア|マツモトキヨシ/, '생필품'],
-  [/약국|병원|의원|치과|한의원|薬局|クリニック|pharmacy/i, '병원'],
-  [/교보문고|예스24|yes24|알라딘|리디|밀리의서재|kindle/i, '도서'],
-  [/무신사|29cm|지그재그|에이블리|유니클로|uniqlo|자라|zara|ユニクロ/i, '의류'],
-  [/SK에너지|GS칼텍스|S-?OIL|현대오일뱅크|알뜰주유|주유소/i, '유류'],
-  [/SK텔레콤|LG유플러스|LGU\+|통신요금/i, '통신'],
+  [/약국|병원|의원|치과|한의원|薬局|クリニック|pharmacy/i, '의료'],
+  [/교보문고|예스24|yes24|알라딘|리디|밀리의서재|kindle/i, '취미'],
+  [/무신사|29cm|지그재그|에이블리|유니클로|uniqlo|자라|zara|ユニクロ/i, '패션'],
+  [/SK에너지|GS칼텍스|S-?OIL|현대오일뱅크|알뜰주유|주유소/i, '유류비'],
+  [/SK텔레콤|LG유플러스|LGU\+|통신요금/i, '통신비'],
   [/넷플릭스|netflix|유튜브|youtube|디즈니|disney|티빙|웨이브|쿠팡플레이|spotify|멜론|icloud|apple\s*music/i, '취미']
 ];
 
@@ -264,6 +264,8 @@ function findAmount(text) {
 
 function detectMethod(text, fromStr, fallback) {
   const t = `${fromStr}\n${text}`;
+  if (/청주\s*(페이|사랑\s*상품권)/.test(t)) return '청주페이';
+  if (/토스\s*(뱅크|페이(?!먼츠))/.test(t)) return '토스';
   if (/삼성\s*카드/.test(t)) return '삼성카드';
   if (/계좌\s*이체|무통장|실시간\s*이체|銀行振込|bank transfer/i.test(t)) return '계좌이체';
   if (/(신한|현대|KB\s*국민|국민|롯데|우리|하나|BC|비씨|NH|농협|씨티|카카오뱅크|토스뱅크)\s*카드|신용\s*카드|체크\s*카드|VISA|Master\s*Card|MasterCard|JCB|AMEX|American Express|네이버\s*페이|카카오\s*페이|토스\s*페이|페이코|PAYCO|Apple\s*Pay|PayPal|クレジットカード/i.test(t)) return '신용카드';
@@ -671,7 +673,7 @@ function selfTest() {
     { name: 'KO 쿠팡 결제', mail: { subject: '[쿠팡] 결제가 완료되었습니다', fromName: '쿠팡', fromAddr: 'no-reply@coupang.com', text: '주문번호 1234\n상품금액 35,000원\n할인 -3,000원\n배송비 0원\n총 결제금액 32,000원\n결제수단 삼성카드(1234)' },
       check: (r) => r.kind === 'payment' && r.ledger.amount === 32000 && r.ledger.method === '삼성카드' && r.ledger.place === '쿠팡' && r.ledger.date === '2026-10-28' && !r.ledger.needsReview },
     { name: 'KO 배민 결제(HTML)', mail: { subject: '[배달의민족] 주문이 완료되었습니다', fromName: '배달의민족', fromAddr: 'noreply@baemin.com', text: htmlToText('<table><tr><td>결제금액</td><td>18,500원</td></tr><tr><td>결제수단</td><td>카카오페이</td></tr></table>') },
-      check: (r) => r.ledger && r.ledger.amount === 18500 && r.ledger.category === '배달' && r.ledger.method === '신용카드' && r.ledger.statusLiving === 'O' },
+      check: (r) => r.ledger && r.ledger.amount === 18500 && r.ledger.category === '외식' && r.ledger.method === '신용카드' && r.ledger.statusLiving === 'O' },
     { name: 'KO 광고 제외', mail: { subject: '(광고) 쿠팡 결제 완료 시 추가 혜택', text: '결제금액 1,000원' }, check: (r) => r.kind === 'ad' && !r.ledger },
     { name: 'KO 명세서 제외', mail: { subject: '[삼성카드] 10월 이용대금 명세서', text: '청구금액 1,234,000원' }, check: (r) => r.kind === 'statement' && !r.ledger },
     { name: 'KO 취소 제외', mail: { subject: '[아고다] 예약이 취소되었습니다', text: '체크인 2026년 11월 20일' }, check: (r) => r.kind === 'cancel' && !r.schedule },
