@@ -39,6 +39,14 @@
         }
       }
     },
+    "app_config": {
+      ".read": "auth != null && root.child('members').child(auth.uid).exists()",
+      ".write": "auth != null && root.child('members').child(auth.uid).exists()",
+      "gemini_key": {
+        ".validate": "newData.isString() && newData.val().length >= 20 && newData.val().length <= 200"
+      },
+      "$other": { ".validate": false }
+    },
     "family_ledger": {
       ".read": "auth != null && root.child('members').child(auth.uid).exists()",
       ".write": "auth != null && root.child('members').child(auth.uid).exists()",
