@@ -5,13 +5,17 @@
  * GOGO 스마트 매니저 — 가계부 자동 수집 (Scriptable) · 1단계: 수집 + 1차 정제
  * - iOS 단축어 문자/메일 자동화 → "Run Script"(Run In App 끔), Parameter 또는 Texts 에 본문 전달
  * - 하는 일: 결제 문자 판별 → 개인정보 마스킹 → 금액·일시·결제수단 추출 → 기기 수집함에 저장
- * - 하지 않는 일: 네트워크 전송, Gemini 호출, 가계부(family_ledger) 기록 (2·3단계)
+ * - 외화 승인: 승인일 환율(api.frankfurter.dev)로 원화 환산, "추정" 표시. 통화·날짜만 전송
+ *   (카드사 적용 환율·해외 이용 수수료 미반영 → 실제 청구액과 다를 수 있음)
+ * - 하지 않는 일: 문자 내용 전송, Gemini 호출, 가계부(family_ledger) 기록 (2·3단계)
  * - 저장 파일: Scriptable 로컬 gogo-ledger-inbox.json (원문은 저장하지 않고 마스킹본만 보관)
  * - 앱 안에서 실행: 붙여넣기 시험 · 수집함 확인 · 마스킹 샘플 복사 · 비우기
  */
 
 const INBOX_FILE = 'gogo-ledger-inbox.json';
 const INBOX_MAX = 200;
+const FX_URL = 'https://api.frankfurter.dev/v2/rate';
+const FOREIGN_CODES = 'USD|JPY|EUR|CNY|MXN|GBP|AUD|CAD|HKD|SGD|THB|VND|TWD|PHP|CHF|NZD|TRY|INR|IDR|MYR|BRL';
 const TITLE = 'GOGO 가계부';
 
 /* 단축어에서 값이 들어왔으면 true → 창(Alert) 대신 알림 사용 */
@@ -76,9 +80,21 @@ function maskText(text) {
 }
 
 /* ── 추출 ─────────────────────────────────────────── */
+function foreignPattern(flags) {
+  return new RegExp(`(?:^|[^A-Za-z])(${FOREIGN_CODES}|US\\$|\\$)\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)`, flags);
+}
+function extractForeign(text) {
+  const m = String(text || '').match(foreignPattern('i'));
+  if (!m) return null;
+  const value = Number(m[2].replace(/,/g, ''));
+  if (!(value > 0) || !isFinite(value)) return null;
+  const code = m[1].toUpperCase();
+  return { currency: code.includes('$') ? 'USD' : code, value };
+}
+
+/* 원화 금액. 외화 표기는 지우고 "원" 금액만 읽음 */
 function extractAmount(text) {
-  if (/(USD|JPY|EUR|CNY|US\$|\$)\s*[\d,.]+/i.test(text)) return null;
-  const body = text.replace(BALANCE_PATTERN, ' ');
+  const body = text.replace(BALANCE_PATTERN, ' ').replace(foreignPattern('gi'), ' ');
   let m = body.match(/(?:^|[^\d,])(\d{1,3}(?:,\d{3})+|\d+)\s*원/);
   if (!m) m = body.match(/(?:승인|결제|출금|이체)(?:\s*취소)?\s*(?:금액)?\s*[:：]?\s*(\d{1,3}(?:,\d{3})+)/);
   if (!m) return null;
@@ -131,6 +147,7 @@ function parsePayment(raw, nowMs) {
 
   const when = extractDateTime(text, nowMs);
   const amount = extractAmount(text);
+  const foreign = amount === null ? extractForeign(text) : null;
   const record = {
     /* 문자에 일시가 없으면 수신 분까지 포함 → 같은 금액의 별도 결제를 중복 처리하지 않음 */
     srcId: hashText(when.estimated ? `${text}|${when.date} ${when.time}` : text),
@@ -142,10 +159,52 @@ function parsePayment(raw, nowMs) {
     method: extractMethod(text),
     installment: extractInstallment(text),
     masked: maskText(text),
-    status: amount === null ? 'unparsed' : 'collected',
+    foreign,
+    amountEstimated: false,
+    status: amount !== null ? 'collected' : (foreign ? 'pending_fx' : 'unparsed'),
     receivedAt: nowMs
   };
   return { ok: true, record };
+}
+
+/* ── 외화 환산 ────────────────────────────────────── */
+async function fetchRate(currency, date) {
+  for (const query of [`?date=${date}`, '']) {
+    try {
+      const req = new Request(`${FX_URL}/${currency}/KRW${query}`);
+      req.timeoutInterval = 8;
+      const res = await req.loadJSON();
+      const rate = res ? Number(res.rate) : NaN;
+      if (rate > 0 && isFinite(rate)) return { rate, rateDate: res.date || date };
+    } catch (e) {
+      console.warn(`환율 조회 실패: ${e.message}`);
+    }
+  }
+  return null;
+}
+async function applyRate(record) {
+  const found = await fetchRate(record.foreign.currency, record.date);
+  if (!found) return false;
+  record.amount = Math.round(record.foreign.value * found.rate);
+  record.rate = found.rate;
+  record.rateDate = found.rateDate;
+  record.amountEstimated = true;
+  record.status = 'collected';
+  return true;
+}
+/* 환산 대기 건(이전 버전에서 금액 미확인으로 남은 외화 건 포함) 재처리 */
+async function convertPending() {
+  const inbox = readInbox();
+  let changed = false;
+  for (const r of inbox) {
+    if (r.status === 'unparsed' && !r.foreign) {
+      const foreign = extractForeign(r.masked);
+      if (foreign) { r.foreign = foreign; r.status = 'pending_fx'; changed = true; }
+    }
+    if (r.status === 'pending_fx' && r.foreign && await applyRate(r)) changed = true;
+  }
+  if (changed) writeInbox(inbox);
+  return inbox;
 }
 
 /* ── 수집함 ───────────────────────────────────────── */
@@ -179,12 +238,22 @@ function collect(raw, nowMs) {
   if (inbox.some((x) => x.srcId === r.srcId)) return { saved: false, message: '⏭ 이미 수집한 문자', silent: true };
   inbox.push(r);
   writeInbox(inbox);
-  return { saved: true, message: describe(r), silent: false };
+  return { saved: true, srcId: r.srcId, message: describe(r), silent: false };
+}
+async function collectAndConvert(raw, nowMs) {
+  const result = collect(raw, nowMs);
+  const inbox = await convertPending();
+  const saved = result.saved ? inbox.find((x) => x.srcId === result.srcId) : null;
+  if (saved) result.message = describe(saved);
+  return result;
 }
 function describe(r) {
+  const foreignText = r.foreign ? `${r.foreign.currency} ${r.foreign.value.toLocaleString('en-US')}` : '';
+  if (r.status === 'pending_fx') return `⏳ ${foreignText} 환율 조회 대기 (${r.date} ${r.time}) — 다음 실행 때 재시도`;
   if (r.status === 'unparsed') return `⚠️ 금액을 읽지 못해 형식 확인용으로 보관 (${r.date} ${r.time})`;
   const head = r.type === 'cancel' ? '↩️ 취소 수집' : '📥 수집';
-  return `${head} ${r.amount.toLocaleString('ko-KR')}원 · ${r.method || '수단 미상'} · ${r.date.slice(5)} ${r.time}${r.dateEstimated ? '(수신 시각)' : ''}`;
+  const amountText = r.amountEstimated ? `약 ${r.amount.toLocaleString('ko-KR')}원(추정, ${foreignText})` : `${r.amount.toLocaleString('ko-KR')}원`;
+  return `${head} ${amountText} · ${r.method || '수단 미상'} · ${r.date.slice(5)} ${r.time}${r.dateEstimated ? '(수신 시각)' : ''}`;
 }
 
 /* ── 입력 ─────────────────────────────────────────── */
@@ -211,7 +280,7 @@ async function show(title, message) {
 }
 
 async function appMenu() {
-  const inbox = readInbox();
+  const inbox = await convertPending();
   const menu = new Alert();
   menu.title = `${TITLE} 수집함 (${inbox.length}건)`;
   menu.addAction('클립보드 문자로 시험 (저장 안 함)');
@@ -228,9 +297,10 @@ async function appMenu() {
     let message;
     if (idx === 0) {
       const p = parsePayment(clip, Date.now());
+      if (p.ok && p.record.status === 'pending_fx') await applyRate(p.record);
       message = p.ok ? `${describe(p.record)}\n\n${p.record.masked}` : `건너뜀: ${p.reason}`;
     } else {
-      message = collect(clip, Date.now()).message;
+      message = (await collectAndConvert(clip, Date.now())).message;
     }
     await show('결과', message);
     return message;
@@ -274,7 +344,7 @@ async function main() {
   FROM_SHORTCUT = Boolean(raw) || config.runsInApp === false;
   if (!raw && interactive()) return { message: await appMenu(), silent: true };
   if (!raw) return { message: '⚠️ 단축어에서 문자 내용이 전달되지 않았습니다.', silent: false };
-  return collect(raw, Date.now());
+  return collectAndConvert(raw, Date.now());
 }
 
 if (typeof config !== 'undefined') {
