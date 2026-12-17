@@ -24,7 +24,7 @@ const KC_TOKEN = 'gogo_refresh_token';
 const KC_PROFILE = 'gogo_profile';
 const CONFIG_FILE = 'gogo-ledger-config.json';
 const BACKUP_FILE = 'gogo-ledger-backup.json';
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-3.5-flash-lite'];
+const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'];
 const CATEGORIES = ['대출 이자', '차량 할부', '아파트 관리비', '유류비', '보장성 보험', '교육비', '테니스/운동', '통신비', '곗돈',
   '식비', '외식', '카페', '생필품', '패션', '의료', '취미', '기타'];
 /* js/ledger.js CONFIG 와 동일하게 유지 */
@@ -535,10 +535,17 @@ async function previewRecent() {
 async function registerGeminiKey() {
   const auth = await getAuth();
   const key = await askSecret('Gemini 키 등록 (가족 공유)', 'Google AI Studio의 API 키를 붙여넣으세요. 가족 계정만 읽을 수 있습니다.', 'API key');
+  if (key.length < 20 || key.length > 200) throw new Error(`키 길이 ${key.length}자 — 키 전체를 다시 복사하세요`);
   const test = await askGemini(key, '삼성카드 승인 1,000원 01/01 10:00 스타벅스');
-  if (!test) throw new Error(`키 시험 호출 실패 — 저장하지 않았습니다\n키 길이 ${key.length}자\n${geminiErrors.join('\n')}`);
+  /* 혼잡(429·5xx)만으로 실패하면 키는 정상으로 보고 저장. 400·401·403 은 저장하지 않음 */
+  const busy = !test && geminiErrors.length > 0
+    && geminiErrors.every((m) => /HTTP (404|429|5\d\d)/.test(m))
+    && geminiErrors.some((m) => /HTTP (429|5\d\d)/.test(m));
+  if (!test && !busy) throw new Error(`키 시험 호출 실패 — 저장하지 않았습니다\n키 길이 ${key.length}자\n${geminiErrors.join('\n')}`);
   await db('PUT', 'app_config/gemini_key', auth, key);
-  return 'Gemini 키를 저장했습니다. 배우자 계정에서도 사용됩니다.';
+  return busy
+    ? 'Gemini 키를 저장했습니다. 지금은 서버가 혼잡해 시험은 못 했으니, 잠시 후 등록 미리보기로 확인하세요.'
+    : 'Gemini 키를 저장했습니다. 배우자 계정에서도 사용됩니다.';
 }
 
 async function toggleAuto() {
