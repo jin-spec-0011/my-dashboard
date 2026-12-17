@@ -232,7 +232,11 @@ function createDataStore({ key, firebasePath, maxItems = 500, onRender, sanitize
   const toRemote = (list) => {
     if (!keyed) return list.length ? list : null;
     const obj = {};
-    list.forEach((it) => { obj[String(it.id)] = it; });
+    list.forEach((it) => {
+      /* id 가 겹치면 덮어쓰지 않고 다음 번호 사용 */
+      while (obj[String(it.id)] && Number.isFinite(Number(it.id))) it.id = Number(it.id) + 1;
+      obj[String(it.id)] = it;
+    });
     return Object.keys(obj).length ? obj : null;
   };
 
@@ -753,7 +757,7 @@ window.App = Object.assign(window.App || {}, {
     this.stores.todos = createDataStore({ key: 'family_todos', firebasePath: 'family_todos', maxItems: 100, onRender: (items) => this.memo && this.memo.renderTodos(items) });
     this.stores.stickies = createDataStore({ key: 'family_stickies', firebasePath: 'family_stickies', maxItems: 100, onRender: () => this.memo && this.memo.filterStickies() });
     this.stores.trips = createDataStore({ key: 'family_trips', firebasePath: 'family_trips', maxItems: 200, onRender: (items) => this.trip && this.trip.renderList(items) });
-    this.stores.ledger = createDataStore({ key: 'family_ledger', firebasePath: 'family_ledger', maxItems: 2000, onRender: (items) => this.ledger && this.ledger.render(items) });
+    this.stores.ledger = createDataStore({ key: 'family_ledger', firebasePath: 'family_ledger', maxItems: 2000, keyed: true, onRender: (items) => this.ledger && this.ledger.render(items) });
     this.stores.schedules = createDataStore({ key: 'family_schedules', firebasePath: 'family_schedules', maxItems: 1000, onRender: renderSchedules });
     this.stores.privateJinse = createDataStore({ key: 'private_jinse', firebasePath: 'private_schedules/jinse', maxItems: 1000, onRender: renderSchedules });
     this.stores.privateJihye = createDataStore({ key: 'private_jihye', firebasePath: 'private_schedules/jihye', maxItems: 1000, onRender: renderSchedules });

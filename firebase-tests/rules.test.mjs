@@ -265,6 +265,14 @@ async function main() {
   await expect('푸시: VAPID 개인키 읽기', 'GET', '/push_config_private', undefined, false);
   await expect('푸시: VAPID 공개키 쓰기', 'PUT', '/push_config/vapidPublic', 'x', false);
 
+  /* ── 🔑 가족 공유 설정 (Gemini 키) ── */
+  await expect('설정: Gemini 키 저장', 'PUT', '/app_config/gemini_key', 'k'.repeat(39), true);
+  await expect('설정: Gemini 키 읽기(배우자)', 'GET', '/app_config/gemini_key', undefined, true, 'jihye');
+  await expect('설정: 비로그인 읽기', 'GET', '/app_config/gemini_key', undefined, false, 'anon');
+  await expect('설정: 미등록 계정 읽기', 'GET', '/app_config/gemini_key', undefined, false, 'stranger');
+  await expect('설정: 액자 계정 읽기', 'GET', '/app_config/gemini_key', undefined, false, 'frameXs');
+  await expect('설정: 정의되지 않은 항목', 'PUT', '/app_config/other', 'x', false);
+
   const failed = results.filter((r) => !r.ok);
   results.forEach((r) => console.log(`${r.ok ? 'PASS' : 'FAIL'}  [${r.want}] ${r.name}  (HTTP ${r.status})`));
   console.log(`\n총 ${results.length}건 / 실패 ${failed.length}건`);

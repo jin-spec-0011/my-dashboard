@@ -431,14 +431,29 @@ function mergeItems(current, newItems, max, kind) {
   const arr = current
     ? (Array.isArray(current) ? current : Object.values(current)).filter((x) => x && typeof x === 'object')
     : [];
-  const srcIds = new Set(arr.map((x) => x.srcId).filter(Boolean));
+  const srcIds = new Set(arr.flatMap((x) => [x.srcId, x.mailSrcId]).filter(Boolean));
   const ids = new Set(arr.map((x) => String(x.id)));
   const dupKeys = new Set(arr.map((x) => (kind === 'ledger' ? `${x.date}|${Number(x.amount)}` : `${x.date}|${x.title}`)));
   const stats = { added: 0, dupSrc: 0, dupContent: 0 };
   for (const it of newItems) {
     if (srcIds.has(it.srcId)) { stats.dupSrc++; continue; }
     const k = kind === 'ledger' ? `${it.date}|${Number(it.amount)}` : `${it.date}|${it.title}`;
-    if (dupKeys.has(k)) { stats.dupContent++; continue; }
+    if (dupKeys.has(k)) {
+      /* 문자로 먼저 등록한 건은 새로 만들지 않고 메일의 상품명만 보강 */
+      const sms = kind === 'ledger' && arr.find((x) => x.source === 'sms' && !x.confirmed && !x.mailSrcId && `${x.date}|${Number(x.amount)}` === k);
+      if (sms) {
+        sms.desc = it.desc;
+        sms.mailSrcId = it.srcId;
+        if (sms.category === '기타' && it.category && it.category !== '기타') {
+          sms.category = it.category;
+          sms.statusFixed = it.statusFixed;
+          sms.statusLiving = it.statusLiving;
+        }
+        srcIds.add(it.srcId);
+      }
+      stats.dupContent++;
+      continue;
+    }
     let id = Number(it.id) || Date.now();
     while (ids.has(String(id))) id++;
     ids.add(String(id));
@@ -639,7 +654,8 @@ async function main() {
       await db.ref(LEDGER_PATH).transaction((cur) => {
         const r = mergeItems(cur, ledgerNew, LEDGER_MAX, 'ledger');
         stats = r.stats;
-        return r.list.length ? r.list : null;
+        /* 앱(keyed)과 같은 id 키 객체로 저장 */
+        return r.list.length ? Object.fromEntries(r.list.map((x) => [String(x.id), x])) : null;
       });
       writeStats.ledger = stats;
     }
