@@ -33,7 +33,7 @@ App.ledger = {
       { name: "기타", keywords: ["기타", "잡비", "예비비"], target: 10000 }
     ],
     FIXED_KEYWORDS: ["이자", "차량", "관리비", "유류", "보험", "교육", "운동", "통신", "곗돈"],
-    LIVING_EXCLUSIONS: ["교육", "운동", "고정", "이자", "보험", "차량", "통신"]
+    LIVING_EXCLUSIONS: ["교육", "운동", "고정", "이자", "보험", "차량", "통신", "관리비", "유류", "곗돈"]
   },
 
   init() {
@@ -265,6 +265,41 @@ App.ledger = {
     }
   },
 
+  /* 시트 "생활비 세부 건별 지출 내역" 9열 순서. 누적은 생활비 반영(O) 행만 */
+  buildCsv(monthItems) {
+    const cell = (value) => {
+      let t = String(value === undefined || value === null ? '' : value).replace(/[\r\n]+/g, ' ').trim();
+      if (/^[=+@\t]|^-(?!$)/.test(t)) t = `'${t}`; // 스프레드시트 수식 실행 방지
+      return `"${t.replace(/"/g, '""')}"`;
+    };
+    const dayText = (date) => {
+      const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(date || ''));
+      return m ? `${Number(m[1])}월 ${Number(m[2])}일` : String(date || '');
+    };
+    const sorted = [...monthItems].sort((a, b) =>
+      String(a.date || '').localeCompare(String(b.date || '')) || (Number(a.id) || 0) - (Number(b.id) || 0));
+
+    let total = 0;
+    const rows = sorted.map((item, idx) => {
+      const cat = item.category || item.desc || '';
+      const living = this.evalLivingStatus(cat);
+      const amount = Number(item.amount) || 0;
+      if (living === 'O') total += amount;
+      return [
+        idx + 1,
+        cell(dayText(item.date)),
+        cell(cat),
+        cell(item.place || ''),
+        cell(String(item.desc || '').replace(/^📧\s*/u, '')),
+        cell(item.method || '카드'),
+        amount,
+        living === 'O' ? total : '-',
+        living
+      ].join(',');
+    });
+    return `\uFEFFNo,일자,세부 분류,구매처,상세 사용처 및 내용,결제 수단,지출 금액,누적 금액,반영 유무\n${rows.join('\n')}\n`;
+  },
+
   exportExcel() {
     const items = App.stores?.ledger ? App.stores.ledger.getItems() : [];
     const thisMonthItems = items.filter(i => (i.month || (i.date && i.date.substring(0, 7))) === this.currentMonthKey);
@@ -273,13 +308,7 @@ App.ledger = {
       return alert(`${this.currentMonthKey}월에 등록된 지출 내역이 없습니다.`);
     }
 
-    let csvContent = "\uFEFFNo,일자,세부분류,구매처/출금처,상세내용,결제수단,지출금액,반영유무(생활비),반영유무(고정비),작성자\n";
-    thisMonthItems.forEach((item, idx) => {
-      const cat = item.category || item.desc || '';
-      const livingStatus = item.statusLiving || this.evalLivingStatus(cat);
-      const fixedStatus = item.statusFixed || this.evalFixedStatus(cat);
-      csvContent += `${idx + 1},${item.date || ''},"${cat}","${(item.place || '').replace(/"/g, '""')}","${(item.desc || '').replace(/"/g, '""')}",${item.method || '카드'},${item.amount || 0},${livingStatus},${fixedStatus},${item.author || '가족'}\n`;
-    });
+    const csvContent = this.buildCsv(thisMonthItems);
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -504,7 +533,7 @@ App.ledger = {
     this.CONFIG.LIVING_CATEGORIES.forEach(cat => {
       const spent = thisMonthItems.reduce((acc, cur) => {
         const text = cur.category || cur.desc || '';
-        const isO = (cur.statusLiving || this.evalLivingStatus(text)) === "O";
+        const isO = this.evalLivingStatus(text) === "O";
         const matched = cat.keywords.some(k => text.includes(k));
         return (isO && matched) ? acc + (Number(cur.amount) || 0) : acc;
       }, 0);
@@ -572,7 +601,7 @@ App.ledger = {
 
     listEl.innerHTML = thisMonthItems.map(item => {
       const cat = item.category || item.desc || '미분류';
-      const isLivingO = (item.statusLiving || this.evalLivingStatus(cat)) === 'O';
+      const isLivingO = this.evalLivingStatus(cat) === 'O';
       const badgeColor = isLivingO ? '#10b981' : '#64748b';
       const badgeText = isLivingO ? '생활비' : '고정비';
 
