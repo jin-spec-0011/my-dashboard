@@ -146,7 +146,7 @@ App.ledger = {
   startEdit(id) {
     try {
       const items = App.stores?.ledger ? App.stores.ledger.getItems() : [];
-      const target = items.find((i) => String(i.id) === String(id));
+      const target = this.viewItem(items.find((i) => String(i.id) === String(id)));
       if (!target) {
         if (App.ui?.toast) App.ui.toast('⚠️ 해당 내역을 찾을 수 없습니다.');
         return;
@@ -265,6 +265,34 @@ App.ledger = {
     }
   },
 
+  /* 메일 가져오기 항목(srcId 있음 · 미확인)만 표시용으로 정리. 저장 원본은 변경하지 않음
+     규칙은 .github/scripts/mail_import.mjs splitMerchant 와 동일하게 유지 */
+  splitMerchant(raw) {
+    const LABEL = /\s*(결제\s*금액|승인\s*번호|결제\s*일|주문\s*번호|결제\s*수단|거래\s*일)[\s\S]*$/;
+    const parts = String(raw || '').split(/\s*(?:주문\s*)?상품명\s*[:：]?\s*/);
+    const merchant = parts[0].replace(LABEL, '').replace(/\(주\)|㈜|주식회사|\(쿠페이\)/g, '').trim();
+    let item = (parts[1] || '').replace(LABEL, '').replace(/(\s+\d)?\s*(…|\.{3})\s*$/, '').trim();
+    const bracket = /^\[([^\]]{2,30})\]/.exec(item);
+    if (bracket) item = bracket[1].trim();
+    return { merchant, item };
+  },
+
+  viewItem(entry) {
+    if (!entry || !entry.srcId || entry.confirmed) return entry;
+    const { merchant, item } = this.splitMerchant(entry.place);
+    const desc = String(entry.desc || '');
+    const body = desc.replace(/^📧❓?\s*/u, '');
+    const isNotice = /결제\s*내역/.test(body);
+    const orig = /\s\(([^()]*[$¥€][^()]*)\)\s*$/.exec(body);
+    const view = Object.assign({}, entry, { place: merchant || entry.place });
+    if (item || isNotice) {
+      const mark = desc.startsWith('📧❓') ? '📧❓ ' : '📧 ';
+      view.desc = `${mark}${item || '전자상거래 결제'}${orig ? ` (${orig[1]})` : ''}`;
+    }
+    if (entry.category === '기타' && /워시|샴푸|로션|세제|기저귀|물티슈|휴지|치약|칫솔|수세미/.test(item)) view.category = '생필품';
+    return view;
+  },
+
   /* 시트 "생활비 세부 건별 지출 내역" 9열 순서. 누적은 생활비 반영(O) 행만 */
   buildCsv(monthItems) {
     const cell = (value) => {
@@ -308,7 +336,7 @@ App.ledger = {
       return alert(`${this.currentMonthKey}월에 등록된 지출 내역이 없습니다.`);
     }
 
-    const csvContent = this.buildCsv(thisMonthItems);
+    const csvContent = this.buildCsv(thisMonthItems.map((i) => this.viewItem(i)));
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -517,7 +545,7 @@ App.ledger = {
     const [yearNum, monthNumStr] = currentMonthKey.split('-');
     const monthNum = parseInt(monthNumStr, 10);
 
-    const thisMonthItems = items.filter(i => (i.month || (i.date && i.date.substring(0, 7))) === currentMonthKey);
+    const thisMonthItems = items.filter(i => (i.month || (i.date && i.date.substring(0, 7))) === currentMonthKey).map((i) => this.viewItem(i));
 
     let fixedTotal = 0;
     this.CONFIG.FIXED_CATEGORIES.forEach(cat => {

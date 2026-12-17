@@ -286,6 +286,18 @@ function detectCategory(hay) {
   return '기타';
 }
 
+/* js/ledger.js splitMerchant 와 동일하게 유지 */
+export function splitMerchant(raw) {
+  const LABEL = /\s*(결제\s*금액|승인\s*번호|결제\s*일|주문\s*번호|결제\s*수단|거래\s*일)[\s\S]*$/;
+  const parts = String(raw || '').split(/\s*(?:주문\s*)?상품명\s*[:：]?\s*/);
+  const merchant = parts[0].replace(LABEL, '').replace(/\(주\)|㈜|주식회사|\(쿠페이\)/g, '').trim();
+  let item = (parts[1] || '').replace(LABEL, '').replace(/(\s+\d)?\s*(…|\.{3})\s*$/, '').trim();
+  const bracket = /^\[([^\]]{2,30})\]/.exec(item);
+  if (bracket) item = bracket[1].trim();
+  return { merchant, item };
+}
+const HOUSEHOLD_RE = /워시|샴푸|로션|세제|기저귀|물티슈|휴지|치약|칫솔|수세미/;
+
 const evalFixedStatus = (t) => (!t ? '-' : (FIXED_KEYWORDS.some((k) => t.includes(k)) ? 'O' : 'X'));
 const evalLivingStatus = (t) => (!t ? '-' : (LIVING_EXCLUSIONS.some((k) => t.includes(k)) ? 'X' : 'O'));
 
@@ -338,11 +350,18 @@ function parseMail(mail, opt) {
         orig = amt.raw;
       }
       if (krw >= 1 && krw <= 50000000) {
-        const place = detectPlace(text, mail.fromName, mail.fromAddr);
+        const rawPlace = detectPlace(text, mail.fromName, mail.fromAddr);
+        const split = splitMerchant(rawPlace);
+        const place = split.merchant || rawPlace;
+        /* 상품명은 30자로 잘리기 전 본문에서 다시 추출 */
+        const itemLine = text.match(/(?:주문\s*)?상품명\s*[:：]?\s*([^\n]{2,80})/);
+        const item = clip(splitMerchant(`상품명 ${itemLine ? itemLine[1] : split.item}`).item, 40);
         let category = detectCategory(`${place}\n${subject}\n${fromStr}`);
         if (category === '기타') category = detectCategory(text.slice(0, 500));
         const needsReview = !amt.labeled || amt.cur !== 'KRW';
-        const desc = clip(`📧${needsReview ? '❓' : ''} ${cleanSubject(subject)}${orig ? ` (${orig})` : ''}`, 60);
+        if (category === '기타' && HOUSEHOLD_RE.test(item)) category = '생필품';
+        const summary = item || (/결제\s*내역/.test(subject) ? '전자상거래 결제' : cleanSubject(subject));
+        const desc = clip(`📧${needsReview ? '❓' : ''} ${summary}${orig ? ` (${orig})` : ''}`, 60);
         result.ledger = {
           id: baseId,
           date: mailYmd,
@@ -674,6 +693,8 @@ function selfTest() {
       check: (r) => r.kind === 'payment' && r.ledger.amount === 32000 && r.ledger.method === '삼성카드' && r.ledger.place === '쿠팡' && r.ledger.date === '2026-10-28' && !r.ledger.needsReview },
     { name: 'KO 배민 결제(HTML)', mail: { subject: '[배달의민족] 주문이 완료되었습니다', fromName: '배달의민족', fromAddr: 'noreply@baemin.com', text: htmlToText('<table><tr><td>결제금액</td><td>18,500원</td></tr><tr><td>결제수단</td><td>카카오페이</td></tr></table>') },
       check: (r) => r.ledger && r.ledger.amount === 18500 && r.ledger.category === '외식' && r.ledger.method === '신용카드' && r.ledger.statusLiving === 'O' },
+    { name: 'KO PG 메일 정리(상품명 분리)', mail: { subject: 'NHN KCP - 쿠팡(쿠페이)의 결제 내역입니다.', fromName: 'NHN KCP', fromAddr: 'no-reply@kcp.co.kr', text: '결제 완료\n상점명 : 쿠팡(쿠페이) 주문상품명 아토팜 탑투토 올인원워시 결제금액 7,250원\n총 결제금액 7,250원' },
+      check: (r) => r.ledger && r.ledger.place === '쿠팡' && r.ledger.desc === '📧 아토팜 탑투토 올인원워시' && r.ledger.category === '생필품' && r.ledger.amount === 7250 },
     { name: 'KO 광고 제외', mail: { subject: '(광고) 쿠팡 결제 완료 시 추가 혜택', text: '결제금액 1,000원' }, check: (r) => r.kind === 'ad' && !r.ledger },
     { name: 'KO 명세서 제외', mail: { subject: '[삼성카드] 10월 이용대금 명세서', text: '청구금액 1,234,000원' }, check: (r) => r.kind === 'statement' && !r.ledger },
     { name: 'KO 취소 제외', mail: { subject: '[아고다] 예약이 취소되었습니다', text: '체크인 2026년 11월 20일' }, check: (r) => r.kind === 'cancel' && !r.schedule },
