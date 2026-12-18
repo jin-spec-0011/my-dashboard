@@ -40,7 +40,9 @@ App.frameAdmin = (function () {
     scanStream: null,
     scanTimer: null,
     pushStatus: '',
-    pushBusy: false
+    pushBusy: false,
+    listLimit: LIST_LIMIT,
+    persist: ''
   };
 
   /* ── 공용 ── */
@@ -191,6 +193,7 @@ App.frameAdmin = (function () {
       console.warn('[Frame] 키 로드 실패', e);
       state.key = null;
     }
+    thumbFail.clear();
     state.keyLoaded = true;
   }
 
@@ -411,8 +414,9 @@ App.frameAdmin = (function () {
     if (!confirm('이 기기에 저장된 액자 키를 지웁니다.\n(서버 사진은 그대로이며, 키 QR로 다시 등록할 수 있습니다)\n계속할까요?')) return;
     try {
       await idbDelete(KEY_RECORD);
+      await thumbClearAll();
       await loadKey();
-      toast('🧹 이 기기의 키를 지웠습니다.');
+      toast('🧹 이 기기의 키를 지웠습니다. 저장된 썸네일도 함께 지웠습니다.');
       render();
     } catch (e) {
       toast('⚠️ 키 삭제 실패');
@@ -545,17 +549,36 @@ App.frameAdmin = (function () {
   }
 
   async function deletePhoto(id) {
-    if (!PHOTO_RE.test(String(id))) return;
-    if (!confirm(`${photoDateText(id)} 사진을 액자에서 삭제할까요?`)) return;
+    if (!PHOTO_RE.test(String(id))) return false;
+    if (!confirm(`${photoDateText(id)} 사진을 액자에서 삭제할까요?\n삭제하면 되돌릴 수 없습니다.`)) return false;
     const updates = {};
     updates[CFG.path(`index/${id}`)] = null;
     updates[CFG.path(`blobs/${id}`)] = null;
     try {
       await db().ref().update(updates);
+      delete state.index[id];
+      thumbDrop(String(id)).catch(() => {});
       toast('🗑️ 삭제했습니다.');
+      return true;
     } catch (e) {
+      console.warn('[Frame] 사진 삭제 실패', e);
       toast('⚠️ 삭제 실패');
+      return false;
     }
+  }
+
+  /* 미리보기 창의 삭제 버튼: 삭제 후 다음(없으면 이전) 사진으로 이동, 없으면 닫기 */
+  async function deleteFromPreview() {
+    const body = document.getElementById('frameModalBody');
+    const id = body && body.dataset ? String(body.dataset.previewId || '') : '';
+    if (!PHOTO_RE.test(id)) return;
+    const ids = previewIds();
+    const i = ids.indexOf(id);
+    const nextId = i >= 0 ? (ids[i + 1] || ids[i - 1] || '') : '';
+    const done = await deletePhoto(id);
+    if (!done) return;
+    if (nextId && state.index[nextId]) previewPhoto(nextId);
+    else closeModal();
   }
 
   /* 미리보기: 목록과 같은 최신순, 이전·다음 버튼 + 좌우 스와이프 */
@@ -627,6 +650,9 @@ App.frameAdmin = (function () {
         <span class="frame-nav-count">${idx >= 0 ? idx + 1 : '-'} / ${total}</span>
         <button type="button" class="btn-prof frame-nav-prev" ${hasPrev ? '' : 'disabled'} onclick="App.frameAdmin.previewStep(-1)">◀ 이전</button>
         <button type="button" class="btn-save frame-nav-next" ${hasNext ? '' : 'disabled'} onclick="App.frameAdmin.previewStep(1)">다음 ▶</button>
+      </div>
+      <div class="frame-btn-row frame-del-row">
+        <button type="button" class="btn-prof frame-del-btn" onclick="App.frameAdmin.deleteFromPreview()">🗑️ 이 사진 삭제</button>
       </div>`;
     openModal();
     bindPreviewSwipe(body.querySelector('.frame-preview'));
@@ -861,6 +887,35 @@ App.frameAdmin = (function () {
     return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;
   }
 
+  function isStandalone() {
+    try {
+      return Boolean((window.navigator && window.navigator.standalone) || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function persistLabel() {
+    const map = { granted: '허용됨 (자동 정리 제외)', denied: '허용 안 됨 (자동 정리될 수 있음)', unsupported: '미지원' };
+    return map[state.persist] || '확인 전';
+  }
+
+  function envNoteHtml() {
+    return isStandalone() ? '' : '<p class="frame-note">⚠️ 브라우저 탭에서 열렸습니다. iOS가 저장 데이터를 지울 수 있으니 홈 화면 아이콘으로 여세요.</p>';
+  }
+
+  async function requestPersist() {
+    try {
+      if (!navigator.storage || !navigator.storage.persist) { state.persist = 'unsupported'; return; }
+      let ok = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+      if (!ok) ok = await navigator.storage.persist();
+      state.persist = ok ? 'granted' : 'denied';
+    } catch (e) {
+      console.warn('[Frame] 영구 저장 요청 실패', e);
+      state.persist = 'unsupported';
+    }
+  }
+
   function keyStatusHtml(server, local) {
     const keyCheck = server && typeof server.keyCheck === 'string' ? server.keyCheck : '';
     const serverKeyId = server && typeof server.keyId === 'string' ? server.keyId : '';
@@ -885,12 +940,15 @@ App.frameAdmin = (function () {
       ['서버 키 확인값', keyCheck ? `${keyCheck.slice(0, 8)} (${serverKeyId || '-'})` : '없음'],
       ['이 기기 키 확인값', local && typeof local.check === 'string' ? `${local.check.slice(0, 8)} (${local.keyId || '-'})` : '없음'],
       ['이 기기 저장 시각', local ? fmtSaved(local.savedAt) : '-'],
-      ['내보내기', local ? (local.exportable ? '가능' : '불가') : '-']
+      ['내보내기', local ? (local.exportable ? '가능' : '불가') : '-'],
+      ['실행 방식', isStandalone() ? '홈 화면 앱' : '브라우저 탭 ⚠️'],
+      ['저장 보호', persistLabel()]
     ].map((r) => `<div class="log-item"><div class="log-content"><span class="log-text">${esc(r[0])}</span><span class="log-time">${esc(r[1])}</span></div></div>`).join('');
     return `
       <h3>🔑 액자 키 상태 ${badge}</h3>
       <p class="frame-note">${esc(note)}</p>
       <div class="log-list">${rows}</div>
+      ${envNoteHtml()}
       <p class="frame-note">키 값은 이 화면에 표시되지 않습니다. 사진 수·기기 연결 상태는 가족 액자 화면에서 확인하세요.</p>
       <div class="frame-btn-row">
         <button type="button" class="btn-save" onclick="App.frameAdmin.closeModal(); App.router.go('frame')">🖼️ 가족 액자 열기</button>
@@ -906,6 +964,7 @@ App.frameAdmin = (function () {
     body.innerHTML = '<h3>🔑 액자 키 상태</h3><p class="frame-note">확인 중...</p>';
     openModal();
     try {
+      await requestPersist();
       const results = await Promise.all([
         ref('settings').once('value').then((snap) => snap.val() || {}),
         (async () => { await loadKey(); return state.key; })()
@@ -915,6 +974,222 @@ App.frameAdmin = (function () {
       console.warn('[Frame] 키 상태 조회 실패', e);
       body.innerHTML = '<h3>🔑 액자 키 상태</h3><p class="frame-note">⚠️ 조회에 실패했습니다. 로그인 상태와 네트워크를 확인한 뒤 다시 시도하세요.</p><div class="frame-btn-row"><button type="button" class="btn-prof" onclick="App.frameAdmin.closeModal()">닫기</button></div>';
     }
+  }
+
+  /* ── 썸네일 (이 기기에만 저장 · 서버 변경 없음) ──
+     목록에 보이는 사진만 1장씩 복호화 → 240px 정사각 JPEG로 줄여 별도 DB(gogo-frame-thumbs)에 보관.
+     두 번째부터는 서버 수신 없이 바로 표시. 키 삭제 시 함께 지움. */
+  const THUMB_DB = 'gogo-frame-thumbs';
+  const THUMB_STORE = 'thumbs';
+  const THUMB_PX = 240;
+  const THUMB_CONCURRENCY = 2;
+  const thumbMem = new Map();
+  const thumbFail = new Set();
+  const thumbQueued = new Set();
+  const thumbQueue = [];
+  let thumbActive = 0;
+  let thumbObserver = null;
+  let thumbPruneAt = 0;
+
+  function thumbOpen() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) { reject(new Error('IndexedDB 미지원')); return; }
+      const req = indexedDB.open(THUMB_DB, 1);
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        if (!d.objectStoreNames.contains(THUMB_STORE)) d.createObjectStore(THUMB_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('썸네일 저장소 열기 실패'));
+    });
+  }
+
+  async function thumbRun(mode, fn) {
+    const d = await thumbOpen();
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = d.transaction(THUMB_STORE, mode);
+        let r = null;
+        try { r = fn(tx.objectStore(THUMB_STORE)); } catch (e) { reject(e); return; }
+        tx.oncomplete = () => resolve(r ? r.result : undefined);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('썸네일 저장 중단'));
+      });
+    } finally {
+      d.close();
+    }
+  }
+
+  async function thumbDrop(id) {
+    const url = thumbMem.get(id);
+    if (url) {
+      try { URL.revokeObjectURL(url); } catch (e) { /* 이미 해제됨 */ }
+      thumbMem.delete(id);
+    }
+    thumbFail.delete(id);
+    await thumbRun('readwrite', (st) => st.delete(id));
+  }
+
+  async function thumbClearAll() {
+    thumbMem.forEach((url) => { try { URL.revokeObjectURL(url); } catch (e) { /* 이미 해제됨 */ } });
+    thumbMem.clear();
+    thumbFail.clear();
+    thumbQueue.length = 0;
+    thumbQueued.clear();
+    try { await thumbRun('readwrite', (st) => st.clear()); } catch (e) { console.warn('[Frame] 썸네일 삭제 실패', e); }
+  }
+
+  async function buildThumb(id) {
+    if (!state.key) throw new Error('키 없음');
+    const snap = await ref(`blobs/${id}`).once('value');
+    const v = snap.val();
+    if (!v || !v.iv || !v.ct) throw new Error('사진 데이터 없음');
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytesFromB64url(v.iv) }, state.key.key, bytesFromB64url(v.ct));
+    const srcUrl = URL.createObjectURL(new Blob([plain], { type: 'image/jpeg' }));
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = () => reject(new Error('이미지 디코딩 실패'));
+        im.src = srcUrl;
+      });
+      const sw = img.naturalWidth;
+      const sh = img.naturalHeight;
+      if (!sw || !sh) throw new Error('이미지 크기를 읽지 못했습니다.');
+      const side = Math.min(sw, sh);
+      const canvas = document.createElement('canvas');
+      canvas.width = THUMB_PX;
+      canvas.height = THUMB_PX;
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, (sw - side) / 2, (sh - side) / 2, side, side, 0, 0, THUMB_PX, THUMB_PX);
+      const blob = await canvasToBlob(canvas, 0.7);
+      canvas.width = 0;
+      canvas.height = 0;
+      return blob;
+    } finally {
+      try { URL.revokeObjectURL(srcUrl); } catch (e) { /* 이미 해제됨 */ }
+    }
+  }
+
+  async function loadThumb(id) {
+    if (thumbMem.has(id)) return thumbMem.get(id);
+    let rec = null;
+    try { rec = await thumbRun('readonly', (st) => st.get(id)); } catch (e) { rec = null; }
+    let blob = null;
+    if (rec && rec.buf) {
+      blob = new Blob([rec.buf], { type: rec.type || 'image/jpeg' });
+    } else {
+      blob = await buildThumb(id);
+      try {
+        const buf = await blob.arrayBuffer();
+        await thumbRun('readwrite', (st) => st.put({ buf, type: blob.type || 'image/jpeg', savedAt: Date.now() }, id));
+      } catch (e) {
+        console.warn('[Frame] 썸네일 저장 실패 (표시만 진행)', e);
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    thumbMem.set(id, url);
+    return url;
+  }
+
+  function paintThumb(el, url) {
+    const ph = el.querySelector('.frame-thumb-ph');
+    if (url) {
+      let img = el.querySelector('img');
+      if (!img) {
+        img = new Image();
+        img.alt = '';
+        img.decoding = 'async';
+        el.insertBefore(img, el.firstChild);
+      }
+      img.src = url;
+      if (ph) ph.style.display = 'none';
+    } else if (ph) {
+      ph.textContent = '⚠️';
+      ph.style.display = '';
+    }
+  }
+
+  function applyThumb(id, url) {
+    const root = document.getElementById('frameRoot');
+    if (!root) return;
+    root.querySelectorAll('.frame-thumb').forEach((el) => {
+      if (el.dataset.id === id) paintThumb(el, url);
+    });
+  }
+
+  function thumbPump() {
+    while (thumbActive < THUMB_CONCURRENCY && thumbQueue.length) {
+      const id = thumbQueue.shift();
+      thumbActive += 1;
+      const done = () => { thumbQueued.delete(id); thumbActive -= 1; thumbPump(); };
+      loadThumb(id).then((url) => { applyThumb(id, url); done(); }, (e) => {
+        console.warn('[Frame] 썸네일 생성 실패', id, e);
+        thumbFail.add(id);
+        applyThumb(id, '');
+        done();
+      });
+    }
+  }
+
+  function thumbEnqueue(id) {
+    if (!PHOTO_RE.test(String(id)) || thumbMem.has(id) || thumbFail.has(id) || thumbQueued.has(id)) return;
+    thumbQueued.add(id);
+    thumbQueue.push(id);
+    thumbPump();
+  }
+
+  async function pruneThumbs() {
+    const now = Date.now();
+    if (now - thumbPruneAt < 60000) return;
+    const live = new Set(Object.keys(state.index || {}).filter((id) => PHOTO_RE.test(id)));
+    if (!live.size) return;
+    thumbPruneAt = now;
+    try {
+      const keys = (await thumbRun('readonly', (st) => st.getAllKeys())) || [];
+      for (let i = 0; i < keys.length; i++) {
+        if (!live.has(String(keys[i]))) await thumbDrop(String(keys[i]));
+      }
+      Array.from(thumbMem.keys()).forEach((k) => { if (!live.has(k)) thumbDrop(k).catch(() => {}); });
+    } catch (e) {
+      console.warn('[Frame] 썸네일 정리 실패', e);
+    }
+  }
+
+  function bindThumbs(root) {
+    const els = root.querySelectorAll('.frame-thumb');
+    if (!els.length) return;
+    if (!state.key) {
+      els.forEach((el) => {
+        const ph = el.querySelector('.frame-thumb-ph');
+        if (ph) ph.textContent = '🔒';
+      });
+      return;
+    }
+    if (thumbObserver) thumbObserver.disconnect();
+    if (!thumbObserver && 'IntersectionObserver' in window) {
+      thumbObserver = new IntersectionObserver((entries) => {
+        entries.forEach((en) => {
+          if (!en.isIntersecting) return;
+          thumbObserver.unobserve(en.target);
+          thumbEnqueue(en.target.dataset.id);
+        });
+      }, { rootMargin: '240px' });
+    }
+    els.forEach((el) => {
+      const id = el.dataset.id;
+      if (thumbMem.has(id)) { paintThumb(el, thumbMem.get(id)); return; }
+      if (thumbFail.has(id)) { paintThumb(el, ''); return; }
+      if (thumbObserver) thumbObserver.observe(el);
+      else thumbEnqueue(id);
+    });
+    pruneThumbs();
+  }
+
+  function showMore() {
+    state.listLimit += LIST_LIMIT;
+    render();
   }
 
   /* ── 모달 ── */
@@ -963,6 +1238,7 @@ App.frameAdmin = (function () {
       return `<div class="card form-card">
         <div class="frame-card-title">🔑 암호화 키 <span class="frame-st frame-st-bad">이 기기 미등록</span></div>
         <p class="frame-note">진세 폰의 키 QR을 스캔하거나 키 텍스트를 붙여넣어야 사진을 올릴 수 있습니다.</p>
+        ${envNoteHtml()}
         <button type="button" class="btn-save" onclick="App.frameAdmin.openImport()">🔑 키 등록</button>
       </div>`;
     }
@@ -970,6 +1246,7 @@ App.frameAdmin = (function () {
     return `<div class="card form-card">
       <div class="frame-card-title">🔑 암호화 키 ${mismatch ? '<span class="frame-st frame-st-bad">서버 키와 다름</span>' : '<span class="frame-st frame-st-ok">등록됨</span>'}</div>
       <p class="frame-note">키 ${esc(state.key.keyId)} · 확인값 ${esc(state.key.check.slice(0, 8))}</p>
+      ${envNoteHtml()}
       <div class="frame-btn-row">
         ${state.key.exportable ? '<button type="button" class="btn-prof" onclick="App.frameAdmin.showKeyQr()">📱 키 QR 보기</button>' : ''}
         ${mismatch ? '<button type="button" class="btn-save" onclick="App.frameAdmin.openImport()">🔑 키 다시 등록</button>' : ''}
@@ -981,15 +1258,15 @@ App.frameAdmin = (function () {
   function renderUploadCard() {
     const ids = Object.keys(state.index || {}).filter((id) => PHOTO_RE.test(id)).sort().reverse();
     const canUpload = Boolean(state.key && state.settings && state.key.check === state.settings.keyCheck);
-    const rows = ids.slice(0, LIST_LIMIT).map((id) => {
+    const shown = ids.slice(0, state.listLimit);
+    const cells = shown.map((id) => {
       const it = state.index[id] || {};
-      return `<div class="log-item">
-        <div class="log-content" onclick="App.frameAdmin.previewPhoto('${id}')">
-          <span class="log-text">${it.orient === 'p' ? '▯ 세로' : '▭ 가로'} · ${esc(photoDateText(id))}</span>
-          <span class="log-time">${esc(it.by || '')} · ${Math.round((Number(it.bytes) || 0) / 1024)}KB · 탭하면 미리보기</span>
-        </div>
-        <button type="button" class="delete-item-btn" onclick="App.frameAdmin.deletePhoto('${id}')" title="삭제">✕</button>
-      </div>`;
+      const t = String(id);
+      const label = `${Number(t.slice(4, 6))}/${Number(t.slice(6, 8))} ${t.slice(8, 10)}:${t.slice(10, 12)}`;
+      return `<button type="button" class="frame-thumb" data-id="${id}" onclick="App.frameAdmin.previewPhoto('${id}')" aria-label="${esc(photoDateText(id))} ${esc(it.by || '')} 사진 보기">
+        <span class="frame-thumb-ph">⏳</span>
+        <span class="frame-thumb-date">${esc(label)}${it.by ? ' · ' + esc(it.by) : ''}</span>
+      </button>`;
     }).join('');
     return `<div class="card form-card">
       <div class="frame-card-title">🖼️ 액자 사진 <span class="frame-count">${ids.length} / ${CFG.maxPhotos}장</span></div>
@@ -1000,8 +1277,9 @@ App.frameAdmin = (function () {
           ${canUpload && !state.uploading ? '' : 'disabled'} onchange="App.frameAdmin.uploadFiles(this.files)">
       </label>
       <div id="frameProgress" class="frame-note">${esc(state.progress)}</div>
-      <div class="log-list">${rows || '<div class="empty-msg">아직 올린 사진이 없습니다.</div>'}</div>
-      ${ids.length > LIST_LIMIT ? `<p class="frame-note">최근 ${LIST_LIMIT}장만 표시합니다.</p>` : ''}
+      <p class="frame-note">사진을 탭하면 크게 보고, 크게 본 화면에서 삭제할 수 있습니다.</p>
+      ${cells ? `<div class="frame-thumb-grid">${cells}</div>` : '<div class="empty-msg">아직 올린 사진이 없습니다.</div>'}
+      ${ids.length > shown.length ? `<button type="button" class="btn-prof frame-more-btn" onclick="App.frameAdmin.showMore()">+ 더 보기 (${ids.length - shown.length}장)</button>` : ''}
     </div>`;
   }
 
@@ -1084,12 +1362,14 @@ App.frameAdmin = (function () {
     const active = document.activeElement;
     if (active && root.contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName) && active.type !== 'file') return;
     root.innerHTML = renderKeyCard() + renderUploadCard() + renderDevicesCard() + renderPushCard() + renderSettingsCard();
+    bindThumbs(root);
   }
 
   async function show() {
     try {
       attach();
       if (!state.keyLoaded) await loadKey();
+      await requestPersist();
       await refreshPush();
     } catch (e) {
       console.warn('[Frame] 초기화 실패', e);
@@ -1100,6 +1380,6 @@ App.frameAdmin = (function () {
   return {
     show, render, createKey, showKeyQr, copyKey, openImport, submitImport, startScan, forgetKey,
     uploadFiles, deletePhoto, previewPhoto, previewStep, approveDevice, rejectDevice, saveDevice, removeDevice,
-    saveOfflineText, closeModal, openCard, makeCard, togglePush, showKeyStatus
+    saveOfflineText, closeModal, openCard, makeCard, togglePush, showKeyStatus, deleteFromPreview, showMore
   };
 })();

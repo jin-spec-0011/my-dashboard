@@ -110,3 +110,42 @@
   text-align: center;
 }
 .frame-card-caption { font-size: 11px; color: #334155; margin-top: 4px; }
+
+/* 사진 썸네일 그리드 (3열) */
+.frame-thumb-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.frame-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #f1f5f9;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.frame-thumb::before { content: ''; display: block; padding-top: 100%; }
+.frame-thumb img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.frame-thumb-ph { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 22px; color: #94a3b8; }
+.frame-thumb-date {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 10px 4px 3px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #ffffff;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: linear-gradient(to top, rgba(15, 23, 42, 0.72), rgba(15, 23, 42, 0));
+}
+.frame-more-btn { width: 100%; margin-top: 8px; padding: 9px 0; font-size: 13px; }
+
+/* 미리보기 삭제 버튼 */
+.frame-del-row { margin-top: 10px; }
+.frame-del-btn { width: 100%; height: 40px; font-size: 14px; color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
