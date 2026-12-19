@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Color+Emoji&display=swap">
 
-  <link rel="stylesheet" href="css/style.css?v=20261211a">
+  <link rel="stylesheet" href="css/style.css?v=20261219a">
   <link rel="stylesheet" href="css/mileage.css?v=20261113a">
   <link rel="stylesheet" href="css/frame-admin.css?v=20261218a">
 
@@ -63,6 +63,16 @@
         <button type="button" class="btn-prof" onclick="App.frameAdmin && App.frameAdmin.showKeyStatus()" title="가족 액자 암호화 키 상태 조회">🖼️ 액자 키</button>
         <button type="button" class="btn-prof" onclick="App.gauth.signOut()">🚪 로그아웃</button>
       </div>
+    </div>
+
+    <div class="voice-box" id="voiceBox">
+      <div class="voice-title">🎤 말로 등록하기</div>
+      <div class="voice-input-row">
+        <input type="text" id="voiceInput" class="voice-input" maxlength="300" placeholder="예: 내일 3시 어린이집 상담, 우유 사야 돼" enterkeyhint="send" autocomplete="off" autocapitalize="off" spellcheck="false" onkeydown="App.voice.onKeydown(event)">
+        <button type="button" class="btn-save btn-inline-action voice-send-btn" id="btnVoiceSend" onclick="App.voice.submit()">등록</button>
+      </div>
+      <div class="voice-hint">키보드의 🎤 버튼으로 말하면 일정·장보기·메모를 자동으로 나눠 등록합니다. 잘못 등록되면 "방금 거 취소"</div>
+      <div class="voice-result" id="voiceResult" style="display: none;" aria-live="polite"></div>
     </div>
 
     <div class="menu-grid">
@@ -649,6 +659,23 @@
     </div>
   </div>
 
+  <!-- 🎤 음성 등록: 일정 확인 모달 -->
+  <div id="voice-confirm-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-card">
+      <button type="button" class="modal-close-icon-btn" onclick="App.voice.cancelConfirm()" title="닫기">✕</button>
+      <div class="modal-header">
+        <h3>🗓️ 일정 확인</h3>
+        <p class="modal-desc">날짜와 요일이 맞는지 확인한 뒤 등록하세요.</p>
+      </div>
+      <div class="modal-body modal-body-left" id="voiceConfirmList"></div>
+      <div class="voice-confirm-warn-box" id="voiceConfirmWarn" style="display: none;"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn-modal-save" onclick="App.voice.confirmSchedules()">✅ 선택한 일정 등록</button>
+        <button type="button" class="btn-modal-cancel" onclick="App.voice.cancelConfirm()">취소</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 🖼️ 가족 액자 모달 (키 QR · 키 등록 · 사진 미리보기) -->
   <div id="frame-modal" class="modal-overlay" style="display: none;">
     <div class="modal-card">
@@ -659,7 +686,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/app.js?v=20261217c"></script>
+  <script src="js/app.js?v=20261219a"></script>
   <script src="js/gauth.js?v=20261109c"></script>
   <script src="js/auth.js?v=20261109a"></script>
   <script src="js/push.js?v=20261031p"></script>
@@ -668,6 +695,7 @@
   <script src="js/schedule.js?v=20261031p"></script>
   <script src="js/calendar.js?v=20261031p"></script>
   <script src="js/memo.js?v=20261031p"></script>
+  <script src="js/voice.js?v=20261219a"></script>
   <script src="js/ledger.js?v=20261217b"></script>
   <script src="js/trip.js?v=20261031p"></script>
   <script src="js/frame-config.js?v=20261124a"></script>

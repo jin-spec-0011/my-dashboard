@@ -754,11 +754,11 @@ window.App = Object.assign(window.App || {}, {
       keyed: true,
       onRender: () => this.parking && this.parking.render()
     });
-    this.stores.todos = createDataStore({ key: 'family_todos', firebasePath: 'family_todos', maxItems: 100, onRender: (items) => this.memo && this.memo.renderTodos(items) });
-    this.stores.stickies = createDataStore({ key: 'family_stickies', firebasePath: 'family_stickies', maxItems: 100, onRender: () => this.memo && this.memo.filterStickies() });
+    this.stores.todos = createDataStore({ key: 'family_todos', firebasePath: 'family_todos', maxItems: 100, keyed: true, onRender: (items) => this.memo && this.memo.renderTodos(items) });
+    this.stores.stickies = createDataStore({ key: 'family_stickies', firebasePath: 'family_stickies', maxItems: 100, keyed: true, onRender: () => this.memo && this.memo.filterStickies() });
     this.stores.trips = createDataStore({ key: 'family_trips', firebasePath: 'family_trips', maxItems: 200, onRender: (items) => this.trip && this.trip.renderList(items) });
     this.stores.ledger = createDataStore({ key: 'family_ledger', firebasePath: 'family_ledger', maxItems: 2000, keyed: true, onRender: (items) => this.ledger && this.ledger.render(items) });
-    this.stores.schedules = createDataStore({ key: 'family_schedules', firebasePath: 'family_schedules', maxItems: 1000, onRender: renderSchedules });
+    this.stores.schedules = createDataStore({ key: 'family_schedules', firebasePath: 'family_schedules', maxItems: 1000, keyed: true, onRender: renderSchedules });
     this.stores.privateJinse = createDataStore({ key: 'private_jinse', firebasePath: 'private_schedules/jinse', maxItems: 1000, onRender: renderSchedules });
     this.stores.privateJihye = createDataStore({ key: 'private_jihye', firebasePath: 'private_schedules/jihye', maxItems: 1000, onRender: renderSchedules });
 
@@ -769,7 +769,7 @@ window.App = Object.assign(window.App || {}, {
         console.error(`[Init] ${name} 초기화 실패`, e);
       }
     };
-    ['schedule', 'calendar', 'ledger', 'trip'].forEach(safeInit);
+    ['schedule', 'calendar', 'ledger', 'trip', 'voice'].forEach(safeInit);
 
     Object.values(this.stores).forEach((s) => s.load());
 
