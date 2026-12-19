@@ -4,7 +4,7 @@
 /**
  * GOGO 스마트 매니저 — 음성 통합 등록 (Scriptable)
  * - iOS 단축어 "텍스트 받아쓰기" → "스크립트 실행"(앱에서 실행 끔)으로 문장을 전달
- * - 하는 일: Gemini 가 문장을 일정·장보기·메모로 분리 → 장보기·메모는 즉시 등록, 일정은 단축어 확인 창 후 등록
+ * - 하는 일: Gemini 가 문장을 일정·장보기·메모·지하 주차로 분리 → 장보기·메모는 즉시 등록, 일정은 단축어 확인 창 후 등록, 주차는 차량·층·구역이 모두 올바를 때만 즉시 등록
  * - 입력: 받아쓴 문장 / "__commit__"(대기 중인 일정 등록) / "__cancel__"(대기 일정 취소)
  * - 되돌리기: "방금 거 취소" 라고 말하면 직전 입력 1회분 삭제 (24시간 이내)
  * - 저장: family_todos / family_stickies / family_schedules 의 {id} 키 단건 PUT (앱 js/voice.js 와 같은 규격, keyed 저장)
@@ -14,7 +14,7 @@
  * - SCHEMA_VERSION 은 js/voice.js 와 같은 값으로 유지 (프롬프트·검증 규칙 변경 시 두 파일을 함께 수정)
  */
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const TITLE = 'GOGO 음성 등록';
 const API_KEY = 'AIzaSyBGYhPPlYfPnnEnqa--Sl_OYDw8VmX1fus';
 const DB_URL = 'https://gogo-manager-f0a68-default-rtdb.firebaseio.com';
@@ -35,6 +35,9 @@ const UNDO_PATTERN = /^\s*(?:(?:방금|직전|아까|마지막)[^,.!?]{0,8}(?:�
 
 /* Phase 1 멀티테넌트 전환 시 여기만 'families/{fid}/…' 로 변경 */
 const PATHS = { todos: 'family_todos', stickies: 'family_stickies', schedules: 'family_schedules' };
+const PARKING_PATH = 'parking_logs';
+const FLOORS = ['B1', 'B2', 'B3'];
+const SLOT_PATTERN = /^([1-9]|[1-4]\d|50)[A-Z]$/;
 
 /* 단축어에서 값이 들어왔으면 true → 창(Alert) 대신 알림·단축어 출력 사용 */
 let FROM_SHORTCUT = false;
@@ -42,6 +45,26 @@ function interactive() { return config.runsInApp && !FROM_SHORTCUT; }
 
 /* ── 공통 ─────────────────────────────────────────── */
 function z2(n) { return String(n).padStart(2, '0'); }
+function kstId(ms) {
+  const p = kstParts(ms);
+  return Number(`${p.y}${z2(p.mo)}${z2(p.d)}${z2(p.h)}${z2(p.mi)}${z2(new Date(ms + 9 * 3600000).getUTCSeconds())}`);
+}
+function kstTimeText(ms) {
+  const p = kstParts(ms);
+  return `${p.mo}월 ${p.d}일 ${z2(p.h)}:${z2(p.mi)}`;
+}
+function parkTimeOf(item) {
+  const idStr = item && item.id !== undefined && item.id !== null ? String(item.id).trim() : '';
+  if (/^\d{14}$/.test(idStr) && idStr.startsWith('20')) {
+    return Date.UTC(+idStr.slice(0, 4), +idStr.slice(4, 6) - 1, +idStr.slice(6, 8), +idStr.slice(8, 10), +idStr.slice(10, 12), +idStr.slice(12, 14)) - 9 * 3600000;
+  }
+  if (/^\d{13}$/.test(idStr)) return Number(idStr);
+  return Number(idStr) || 0;
+}
+function carKeyOf(item) {
+  const c = String((item && (item.car || item.text)) || '').toLowerCase();
+  return c.includes('x1') ? 'x1' : 'accent';
+}
 function kstParts(ms) {
   const k = new Date(ms + 9 * 3600000);
   return { y: k.getUTCFullYear(), mo: k.getUTCMonth() + 1, d: k.getUTCDate(), h: k.getUTCHours(), mi: k.getUTCMinutes() };
@@ -207,7 +230,8 @@ function buildPrompt(text) {
     '  기간이 있으면(1박 2일, 12/24~12/26) endDate 에 마지막 날. 시각을 말했으면 title 앞에 24시간제 "15:00 "를 붙임. 날짜를 알 수 없으면 schedule 대신 memo.',
     '- shopping: 사야 할 물건. items 에 품목별로 분리(수량 포함 가능, 예: "우유 2개").',
     '- memo: 기억해 둘 내용(날짜·물건이 아닌 것). text 에 담음.',
-    '- parking: 차량 주차 위치 이야기. text 에 해당 원문.',
+    '- parking: 지하 주차장 위치. car 는 "X1" 또는 "엑센트"(아반떼·엑센트·구형차는 "엑센트"), 말하지 않았으면 null.',
+    '  floor 는 "B1"~"B3"("지하 2층"→"B2"), slot 은 숫자+영문 대문자("18A", "십팔 에이"→"18A"). 말하지 않았거나 불확실하면 해당 필드를 null. 야외·지상 주차는 parking 이 아니라 memo.',
     '- ledger: 지출·결제 이야기. text 에 해당 원문.',
     '- undo: "방금 거 취소"처럼 직전 등록을 취소하라는 말.',
     '- unknown: 분류 불가. text 에 원문.',
@@ -229,7 +253,10 @@ const RESPONSE_SCHEMA = {
           date: { type: 'STRING', nullable: true },
           endDate: { type: 'STRING', nullable: true },
           items: { type: 'ARRAY', items: { type: 'STRING' }, nullable: true },
-          text: { type: 'STRING', nullable: true }
+          text: { type: 'STRING', nullable: true },
+          car: { type: 'STRING', nullable: true },
+          floor: { type: 'STRING', nullable: true },
+          slot: { type: 'STRING', nullable: true }
         },
         required: ['type']
       }
@@ -274,7 +301,7 @@ async function askGemini(key, text) {
 
 /* ── 검증 (js/voice.js interpret 와 같은 규칙) ─────── */
 function interpret(parsed, ctx) {
-  const result = { schedules: [], todos: [], memos: [], undo: false, notes: [] };
+  const result = { schedules: [], todos: [], memos: [], parkings: [], undo: false, notes: [] };
   const today = kstYmd(Date.now());
   const maxDate = addDays(today, 1100);
   const seenTodos = new Set(ctx.todos.filter((t) => !t.completed).map((t) => normalize(t.text || t.title)));
@@ -334,7 +361,19 @@ function interpret(parsed, ctx) {
       return;
     }
     if (type === 'parking') {
-      result.notes.push('⚠️ 🚗 주차 위치 음성 등록은 다음 단계에서 지원됩니다. 주차 단축어를 이용해 주세요.');
+      const carRaw = String(a.car || '').trim().toLowerCase();
+      const car = carRaw === 'x1' ? 'X1' : ((carRaw === '엑센트' || carRaw === 'accent') ? '엑센트' : '');
+      const floor = String(a.floor || '').replace(/\s+/g, '').toUpperCase();
+      const slot = String(a.slot || '').replace(/\s+/g, '').toUpperCase();
+      const missing = [];
+      if (!car) missing.push('차량(X1/엑센트)');
+      if (!FLOORS.includes(floor)) missing.push('층(B1~B3)');
+      if (!SLOT_PATTERN.test(slot)) missing.push('구역(예: 18A)');
+      if (missing.length) {
+        result.notes.push(`⚠️ 🚗 주차는 등록하지 않았습니다. 확인 필요: ${missing.join(', ')}. 예: "X1 지하 2층 18A 주차"`);
+        return;
+      }
+      result.parkings.push({ car, floor, slot });
       return;
     }
     if (type === 'ledger') {
@@ -394,6 +433,44 @@ function memoPreview(text) { return text.length > 40 ? `${text.slice(0, 40)}…`
 function scheduleLine(s) {
   const range = s.endDate ? `${prettyDate(s.date)} ~ ${prettyDate(s.endDate)}` : prettyDate(s.date);
   return `📅 ${range} ${s.title}`;
+}
+
+/* 지하 주차 저장: 앱 parking.js 규격과 동일, 저장 후 차량별 최신 2개만 유지 (되돌리기 대상 아님) */
+async function putParking(auth, author, p) {
+  const all = await db('GET', PARKING_PATH, auth);
+  const exists = all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+  const now = Date.now();
+  let id = kstId(now);
+  while (exists[String(id)]) id += 1;
+  const record = {
+    id,
+    car: p.car,
+    floor: p.floor,
+    slot: p.slot,
+    text: `${p.car} - ${p.floor}-${p.slot}`,
+    author,
+    time: kstTimeText(now),
+    type: '지하 주차장',
+    isOutdoor: false,
+    photoBase64: ''
+  };
+  await db('PUT', `${PARKING_PATH}/${id}`, auth, record);
+  try {
+    exists[String(id)] = record;
+    const items = Object.keys(exists).map((k) => ({ key: k, item: exists[k] })).filter((e) => e.item && typeof e.item === 'object');
+    items.sort((a, b) => parkTimeOf(b.item) - parkTimeOf(a.item));
+    const seen = { x1: 0, accent: 0 };
+    const patch = {};
+    items.forEach((e) => {
+      const k = carKeyOf(e.item);
+      seen[k] += 1;
+      if (seen[k] > 2) patch[e.key] = null;
+    });
+    if (Object.keys(patch).length) await db('PATCH', PARKING_PATH, auth, patch);
+  } catch (e) {
+    console.warn(`주차 정리 단계 실패(저장은 완료): ${e.message}`);
+  }
+  return record;
 }
 
 /* ── 되돌리기 ─────────────────────────────────────── */
@@ -488,6 +565,11 @@ async function runPlan(text, dryRun) {
     if (dryRun) { lines.push(`🧪 📌 고정 메모 저장 예정: ${memoPreview(m.text)}`); continue; }
     entries.push(await putItem(auth, 'stickies', buildMemo(m.text, author, nextId)));
     lines.push(`📌 고정 메모 저장: ${memoPreview(m.text)}`);
+  }
+  for (const k of interpreted.parkings) {
+    if (dryRun) { lines.push(`🧪 🚗 주차 등록 예정: ${k.car} - ${k.floor}-${k.slot}`); continue; }
+    const rec = await putParking(auth, author, k);
+    lines.push(`🚗 주차 등록: ${rec.text} (되돌리기 대상 아님)`);
   }
   interpreted.notes.forEach((n) => lines.push(n));
   if (!dryRun && entries.length) saveLast(entries, false);
