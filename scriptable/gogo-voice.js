@@ -503,7 +503,7 @@ async function runPlan(text, dryRun) {
       return { message: `🧪 일정 등록 예정 (확인 후 등록)\n${scheduleLines.join('\n')}${lines.length ? `\n\n${lines.join('\n')}` : ''}`, confirm: false };
     }
     if (schedules.some((s) => s.checked)) {
-      writeJson(PENDING_FILE, { at: Date.now(), author, schedules });
+      writeJson(PENDING_FILE, { at: Date.now(), author, schedules, lines });
       const done = lines.length ? `\n\n${lines.join('\n')}` : '';
       return { message: `일정 확인\n${scheduleLines.join('\n')}\n\n등록할까요?${done}`, confirm: true };
     }
@@ -541,13 +541,15 @@ async function commitPending() {
   }
   if (entries.length) saveLast(entries, true);
   writeJson(PENDING_FILE, null);
-  return { message: lines.join('\n') || '등록할 일정이 없습니다.', confirm: false };
+  const before = Array.isArray(pending.lines) ? pending.lines : [];
+  return { message: before.concat(lines).join('\n') || '등록할 일정이 없습니다.', confirm: false };
 }
 
 function cancelPending() {
   const had = readJson(PENDING_FILE, PENDING_TTL_MS);
   writeJson(PENDING_FILE, null);
-  return { message: had ? '일정 등록을 취소했습니다.' : '취소할 대기 일정이 없습니다.', confirm: false };
+  const before = had && Array.isArray(had.lines) && had.lines.length ? `\n${had.lines.join('\n')}` : '';
+  return { message: had ? `일정 등록을 취소했습니다.${before}` : '취소할 대기 일정이 없습니다.', confirm: false };
 }
 
 /* ── 앱 안 메뉴 (Scriptable 앱에서 직접 실행) ─────── */
