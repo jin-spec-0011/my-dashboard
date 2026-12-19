@@ -424,7 +424,7 @@ function parseMail(mail, opt) {
 }
 
 /**
- * Firebase 배열 노드에 병합 (app.js toRemote 와 동일하게 배열로 저장)
+ * Firebase 목록 노드에 병합 (읽기는 배열·객체 모두 지원, 저장 형식은 호출부에서 앱과 동일하게 결정)
  * - srcId 중복 / (가계부) 같은 날짜+같은 금액 / (일정) 같은 날짜+같은 제목 → 건너뜀
  */
 function mergeItems(current, newItems, max, kind) {
@@ -664,7 +664,9 @@ async function main() {
       await db.ref(schedulePath).transaction((cur) => {
         const r = mergeItems(cur, scheduleNew, SCHEDULE_MAX, 'schedule');
         stats = r.stats;
-        return r.list.length ? r.list : null;
+        if (!r.list.length) return null;
+        /* 공개 일정(family_schedules)은 앱(keyed)과 같은 id 키 객체, 개인 비공개 일정은 기존 배열 */
+        return pm ? r.list : Object.fromEntries(r.list.map((x) => [String(x.id), x]));
       });
       writeStats.schedule = stats;
     }

@@ -906,3 +906,56 @@ input[type="date"] { font-size: 12px; padding: 0 4px; }
   .memo-tag { color: #000000 !important; font-size: 8pt !important; }
   .memo-textarea { color: #000000 !important; font-size: 8.5pt !important; white-space: pre-wrap !important; resize: none !important; }
 }
+
+/* ── 🎤 음성·문장 통합 등록 (홈) ── */
+.voice-box {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid var(--border-color);
+  border-radius: 15px;
+  padding: 10px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.03);
+}
+.voice-title { font-size: 12.5px; font-weight: 800; color: #0f172a; }
+.voice-input-row { display: flex; gap: 6px; width: 100%; align-items: center; }
+.voice-input { flex: 1; min-width: 0; height: 44px; font-size: 16px; padding: 0 10px; }
+.voice-send-btn { height: 44px; min-width: 64px; font-size: 14px; }
+.voice-send-btn:disabled, .voice-input:disabled { opacity: 0.6; cursor: not-allowed; }
+.voice-hint { font-size: 10.5px; color: var(--text-sub); line-height: 1.4; word-break: keep-all; }
+.voice-result { display: flex; flex-direction: column; gap: 4px; padding-top: 2px; }
+.voice-line { font-size: 12px; font-weight: 700; line-height: 1.4; word-break: keep-all; }
+.voice-line.ok { color: #047857; }
+.voice-line.warn { color: #b45309; }
+.voice-undo-btn {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 0 12px;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.voice-confirm-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.voice-confirm-row .custom-checkbox { margin-top: 2px; flex-shrink: 0; }
+.voice-confirm-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.voice-confirm-date { font-size: 12px; font-weight: 800; color: #2563eb; }
+.voice-confirm-title { font-size: 13.5px; font-weight: 700; color: #0f172a; word-break: break-all; }
+.voice-confirm-warn { font-size: 11px; font-weight: 700; color: #b45309; }
+.voice-confirm-warn-box { margin-top: 8px; font-size: 12px; font-weight: 700; color: #dc2626; text-align: left; }

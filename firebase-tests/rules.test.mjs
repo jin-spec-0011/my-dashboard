@@ -121,6 +121,10 @@ async function main() {
   await expect('가계부 배열 저장', 'PUT', '/family_ledger', [{ id: 12, amount: 5500, date: '2026-10-28', desc: '마트' }], true);
   await expect('연속 일정 저장(endDate)', 'PUT', '/family_schedules', [{ id: 13, title: '여행', date: '2026-10-30', endDate: '2026-11-02', author: '가족' }], true);
   await expect('여행 배열 저장', 'PUT', '/family_trips', [{ id: 14, place: '강릉', date: '2026-10-28' }], true);
+  await expect('음성 등록: 장보기 id 키 객체 단건 PUT', 'PUT', '/family_todos/1797645309901', { id: 1797645309901, text: '우유', completed: false, author: '진세' }, true);
+  await expect('음성 등록: 메모 id 키 객체 단건 PUT', 'PUT', '/family_stickies/1797645309902', { id: 1797645309902, text: '메모', completed: false, date: '2026-12-19', author: '진세' }, true);
+  await expect('음성 등록: 일정 id 키 객체 단건 PUT', 'PUT', '/family_schedules/1797645309903', { id: 1797645309903, title: '15:00 상담', date: '2026-12-20', author: '진세', isPrivate: false }, true);
+  await expect('음성 등록: id 없는 일정 거부', 'PUT', '/family_schedules/1797645309904', { title: '상담', date: '2026-12-20' }, false);
   await expect('비공개 일정(진세) 읽기', 'GET', '/private_schedules/jinse', undefined, true);
   await expect('비공개 일정(지혜) 저장', 'PUT', '/private_schedules/jihye', [{ id: 15, title: '비밀', date: '2026-10-31' }], true, 'jihye');
   await expect('가족 명단: 본인 항목 읽기', 'GET', `/members/${UID.jinse}`, undefined, true);
