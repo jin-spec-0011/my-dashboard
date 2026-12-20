@@ -277,6 +277,52 @@ App.ledger = {
     return { merchant, item };
   },
 
+  openItems: new Set(),
+
+  /* 메일에서 읽은 품목(items) 표시 도우미. 품목이 없는 항목은 아무것도 만들지 않음 */
+  validItems(item) {
+    if (!item || !Array.isArray(item.items)) return [];
+    return item.items.filter((x) => x && typeof x === 'object' && x.name);
+  },
+
+  itemsToggleHtml(item) {
+    const list = this.validItems(item);
+    if (!list.length) return '';
+    const key = String(item.id);
+    const open = this.openItems.has(key);
+    const safeKey = escapeHtml(key);
+    const rows = open ? `
+      <div style="margin-top: 4px; padding: 6px 8px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px;">
+        ${list.map((x) => {
+          const qty = Number(x.qty) || 1;
+          const total = Number(x.total) || (Number(x.price) || 0) * qty;
+          return `<div style="display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: #475569; font-weight: normal; padding: 2px 0; word-break: break-all;">
+            <span>${escapeHtml(String(x.name))}${qty > 1 ? ` × ${qty}` : ''}</span>
+            <span style="flex-shrink: 0;">${total.toLocaleString()}원</span>
+          </div>`;
+        }).join('')}
+      </div>` : '';
+    return `
+      <button type="button" onclick="event.stopPropagation(); App.ledger.toggleItems('${safeKey}')" style="margin-top: 3px; padding: 2px 8px; font-size: 10.5px; font-weight: 700; color: #2563eb; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; cursor: pointer;">🧾 품목 ${list.length}건 ${open ? '▴' : '▾'}</button>${rows}`;
+  },
+
+  toggleItems(id) {
+    const key = String(id);
+    if (this.openItems.has(key)) this.openItems.delete(key);
+    else this.openItems.add(key);
+    if (App.stores?.ledger) this.render(App.stores.ledger.getItems());
+  },
+
+  /* CSV 상세내용: 품목명(쉼표 앞 대표명)을 ", "로 연결. 수량 2개 이상은 ×n */
+  csvDesc(item) {
+    const list = this.validItems(item);
+    if (!list.length) return String(item.desc || '').replace(/^📧❓?\s*/u, '');
+    return list.map((x) => {
+      const qty = Number(x.qty) || 1;
+      return `${String(x.name).split(',')[0].trim()}${qty > 1 ? ` x${qty}` : ''}`;
+    }).join(', ');
+  },
+
   viewItem(entry) {
     if (!entry || !entry.srcId || entry.confirmed) return entry;
     const { merchant, item } = this.splitMerchant(entry.place);
@@ -318,7 +364,7 @@ App.ledger = {
         cell(dayText(item.date)),
         cell(cat),
         cell(item.place || ''),
-        cell(String(item.desc || '').replace(/^📧\s*/u, '')),
+        cell(this.csvDesc(item)),
         cell(item.method || '카드'),
         amount,
         living === 'O' ? total : '-',
@@ -645,6 +691,7 @@ App.ledger = {
               ${escapeHtml(cat)} ${item.place ? `<span style="font-size: 11px; color: #64748b; font-weight: normal;">(${escapeHtml(item.place)})</span>` : ''}${reviewBadge}
               <span class="click-edit-tag">✏️ 수정</span>
               ${item.desc && item.desc !== cat ? `<div style="font-size: 11px; color: #64748b; margin-top: 1px; font-weight: normal; word-break: break-all;">${escapeHtml(item.desc)}</div>` : ''}
+              ${this.itemsToggleHtml(item)}
             </div>
             <div class="log-time" style="font-size: 10.5px; color: #94a3b8; margin-top: 2px;">
               📅 ${escapeHtml(item.date || '')} · ${escapeHtml(item.method || '카드')} · ${escapeHtml(item.author || '가족')}

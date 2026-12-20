@@ -70,7 +70,7 @@ const STATEMENT_RE = /명세서|청구서|이용\s*대금|결제\s*예정|결제
 const SHIPPING_RE = /배송\s*(시작|완료|중|출발|안내)|발송\s*(완료|안내)|発送|お届け予定|shipped|out for delivery|delivered/i;
 const PROMO_RE = /특가|할인|쿠폰|이벤트|혜택\s*안내|예약하세요|예매하세요|セール|クーポン|キャンペーン|今すぐ予約|\bsale\b|% ?off|\bdeal|book now|reserve now/i;
 const RES_RE = /예약\s*(이\s*)?(확정|완료|확인|접수|내역|안내)|예약번호|예매\s*(가\s*)?(완료|확인|확정|내역)|탑승권|항공권|e-?티켓|이티켓|여정\s*안내|체크인\s*안내|ご予約|予約(確認|完了|確定|内容|受付)|搭乗|eチケット|旅程|booking (confirm|confirmation|details|is confirmed)|reservation (confirm|confirmed|confirmation|details)|your (booking|reservation|trip|itinerary|flight)|itinerary|e-?ticket|check-?in (info|reminder|details)/i;
-const PAY_RE = /결제\s*(가\s*)?(완료|내역|안내)|결제되었습니다|승인\s*(내역|안내|완료)|구매\s*(가\s*)?완료|주문\s*(이\s*)?(완료|확인|내역)|영수증|입금\s*확인|자동\s*결제|정기\s*결제|ご購入|ご注文|注文(確認|完了)|決済(完了|のお知らせ)|お支払い(の)?(完了|確認)|領収書|ご利用(明細|のお知らせ)|receipt|payment (confirmation|received|successful|complete)|order (confirmation|confirmed|receipt)|your order|thanks? (you )?for your (order|purchase)|purchase confirmation/i;
+const PAY_RE = /결제\s*(가\s*)?(완료|내역|안내)|결제되었습니다|승인\s*(내역|안내|완료)|구매\s*(가\s*)?완료|주문\s*(이\s*)?(완료|확인|내역)|(결제|주문|구매)하신\s*내역|영수증|입금\s*확인|자동\s*결제|정기\s*결제|ご購入|ご注文|注文(確認|完了)|決済(完了|のお知らせ)|お支払い(の)?(完了|確認)|領収書|ご利用(明細|のお知らせ)|receipt|payment (confirmation|received|successful|complete)|order (confirmation|confirmed|receipt)|your order|thanks? (you )?for your (order|purchase)|purchase confirmation/i;
 
 /* 일정 라벨 (우선순위 순서) */
 const START_LABELS = [
@@ -241,7 +241,7 @@ function parseMoneyAll(text) {
 
 const AMOUNT_LABELS = [
   /(총|최종|실)\s*결제\s*금액|결제하신\s*금액|お支払い?(総)?金額|お支払合計|ご請求金額|grand total|total charged|amount charged|total paid|amount paid|order total|payment total/i,
-  /결제\s*금액|승인\s*금액|이용\s*금액|청구\s*금액|주문\s*금액|決済金額|ご利用金額|お支払い|payment amount|\bamount\b/i,
+  /결제\s*금액|승인\s*금액|이용\s*금액|청구\s*금액|주문\s*금액|상품\s*금액|決済金額|ご利用金額|お支払い|payment amount|\bamount\b/i,
   /합계|총\s*금액|총액|合計|総額|(?<![a-z])total/i
 ];
 
@@ -281,6 +281,61 @@ function detectPlace(text, fromName, fromAddr) {
   return clip(dom.split('.').slice(-3, -1).filter((x) => !/^(co|com|ne|or|mail|email)$/.test(x)).pop() || dom, 30);
 }
 
+/* 쿠팡 주문 메일은 표의 "판매자" 머리글 때문에 detectPlace가 품목 행을 집어 가므로 발신자로 먼저 판정.
+   KICC 등 PG 메일은 발신자가 PG사이므로 제목의 "○○에서 결제하신 내역"에서 사용처를 읽음 */
+function detectPlaceMail(subject, text, fromName, fromAddr) {
+  const from = `${fromName || ''} ${fromAddr || ''}`;
+  if (/coupang\.com|쿠팡/i.test(from) && !/쿠팡\s*이츠|쿠팡\s*플레이/.test(from)) return '쿠팡';
+  const pg = /,\s*([^,\n]{1,30}?)\s*에서\s*(?:\[[^\]\n]*\]\s*)?(?:결제|주문|구매)하신/.exec(subject);
+  if (pg) {
+    const merchant = splitMerchant(pg[1]).merchant;
+    if (merchant.replace(/\s/g, '').length >= 2) return clip(merchant, 30);
+  }
+  return detectPlace(text, fromName, fromAddr);
+}
+
+/* 쿠팡 주문 메일 "구매 상세내역" 표 (상품명 · 쿠팡가 · 수량 · 구매금액 · 판매자).
+   단가 × 수량 = 구매금액이 맞는 행만 품목으로 인정 */
+function parseOrderItems(text) {
+  const t = String(text || '');
+  const ROW = /^(.{2,120}?)\s+([0-9][0-9,]*)\s*원\s+([0-9]{1,3})\s+([0-9][0-9,]*)\s*원(?:\s+\S.{0,30})?$/;
+  const toNum = (v) => Number(String(v).replace(/,/g, ''));
+  const push = (out, m) => {
+    const unit = toNum(m[2]);
+    const qty = Number(m[3]);
+    const total = toNum(m[4]);
+    if (!(unit > 0) || !(qty >= 1) || !(total > 0) || total !== unit * qty) return;
+    out.push({ name: clip(m[1].trim(), 60), qty, price: unit, total });
+  };
+  const items = [];
+  for (const line of t.split('\n')) {
+    const m = ROW.exec(line.trim());
+    if (m) push(items, m);
+    if (items.length >= 30) return items;
+  }
+  if (items.length) return items;
+  /* 표가 셀 단위 줄바꿈으로 풀린 경우: 구매 상세내역 ~ 결제 정보 구간을 한 줄로 합쳐 재시도 */
+  const head = /구매\s*상세\s*내역[\s\S]*?판매자/.exec(t);
+  const tail = /결제\s*정보/.exec(t);
+  if (!head || !tail || tail.index <= head.index) return items;
+  const sec = t.slice(head.index + head[0].length, tail.index).replace(/\s+/g, ' ').trim();
+  const G = /(.{2,120}?)\s([0-9][0-9,]*)\s*원\s([0-9]{1,3})\s([0-9][0-9,]*)\s*원(?:\s(?:쿠팡\(주\)|\S*\(주\)|\S*㈜))?/g;
+  let m;
+  while ((m = G.exec(sec)) !== null && items.length < 30) push(items, m);
+  return items;
+}
+
+function itemsSummary(items) {
+  const first = String(items[0].name).split(',')[0].trim();
+  return clip(items.length > 1 ? `${first} 외 ${items.length - 1}건` : first, 40);
+}
+
+function kstMs(y, mo, d, h, mi) {
+  const p2 = (n) => String(n).padStart(2, '0');
+  const ms = Date.parse(`${y}-${p2(mo)}-${p2(d)}T${p2(h)}:${p2(mi)}:00+09:00`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 function detectCategory(hay) {
   for (const [re, cat] of CATEGORY_RULES) if (re.test(hay)) return cat;
   return '기타';
@@ -296,6 +351,7 @@ export function splitMerchant(raw) {
   if (bracket) item = bracket[1].trim();
   return { merchant, item };
 }
+const FOOD_RE = /요거트|요구르트|우유|치즈|달걀|계란|유정란|가지|호박|양파|감자|고구마|대파|쪽파|마늘|당근|버섯|배추|상추|오이|토마토|채소|야채|과일|사과|바나나|딸기|귤|포도|고기|소고기|돼지|닭|생선|연어|새우|두부|김치|쌀|라면|과자|빵|음료|커피|생수|밀키트|반찬/;
 const HOUSEHOLD_RE = /워시|샴푸|로션|세제|기저귀|물티슈|휴지|치약|칫솔|수세미/;
 
 const evalFixedStatus = (t) => (!t ? '-' : (FIXED_KEYWORDS.some((k) => t.includes(k)) ? 'O' : 'X'));
@@ -350,7 +406,7 @@ function parseMail(mail, opt) {
         orig = amt.raw;
       }
       if (krw >= 1 && krw <= 50000000) {
-        const rawPlace = detectPlace(text, mail.fromName, mail.fromAddr);
+        const rawPlace = detectPlaceMail(subject, text, mail.fromName, mail.fromAddr);
         const split = splitMerchant(rawPlace);
         const place = split.merchant || rawPlace;
         /* 상품명은 30자로 잘리기 전 본문에서 다시 추출 */
@@ -358,10 +414,33 @@ function parseMail(mail, opt) {
         const item = clip(splitMerchant(`상품명 ${itemLine ? itemLine[1] : split.item}`).item, 40);
         let category = detectCategory(`${place}\n${subject}\n${fromStr}`);
         if (category === '기타') category = detectCategory(text.slice(0, 500));
-        const needsReview = !amt.labeled || amt.cur !== 'KRW';
+        /* 품목 표(쿠팡 주문 메일)가 있으면 품목 합계로 검증. 불일치하면 확인 필요 */
+        const items = parseOrderItems(text);
+        let itemsMismatch = false;
+        if (items.length) {
+          const sum = items.reduce((a, b) => a + b.total, 0);
+          const shipM = /배송비\s*([0-9][0-9,]*)\s*원/.exec(text);
+          const ship = shipM ? Number(shipM[1].replace(/,/g, '')) : 0;
+          const goodsM = /상품\s*가격\s*([0-9][0-9,]*)\s*원/.exec(text);
+          const goods = goodsM ? Number(goodsM[1].replace(/,/g, '')) : null;
+          itemsMismatch = !(sum === goods || sum === Math.round(krw) || sum + ship === Math.round(krw));
+        }
+        const needsReview = !amt.labeled || amt.cur !== 'KRW' || itemsMismatch;
         if (category === '기타' && HOUSEHOLD_RE.test(item)) category = '생필품';
-        const summary = item || (/결제\s*내역/.test(subject) ? '전자상거래 결제' : cleanSubject(subject));
+        if (category === '기타' && items.length) {
+          const food = items.filter((x) => FOOD_RE.test(x.name)).length;
+          const home = items.filter((x) => HOUSEHOLD_RE.test(x.name)).length;
+          if (food > 0 && food >= home) category = '식비';
+          else if (home > 0) category = '생필품';
+        }
+        const summary = items.length ? itemsSummary(items) : (item || (/결제\s*내역/.test(subject) ? '전자상거래 결제' : cleanSubject(subject)));
         const desc = clip(`📧${needsReview ? '❓' : ''} ${summary}${orig ? ` (${orig})` : ''}`, 60);
+        /* 쿠팡 결제는 쿠팡 메일의 토스뱅크카드쿠페이, KICC 메일의 하나카드 모두 '토스' (진세 지정) */
+        let method = detectMethod(text, fromStr, opt.defaultMethod);
+        if (place === '쿠팡' && /하나\s*카드|토스\s*뱅크/.test(text)) method = '토스';
+        const approval = /승인\s*번호\s*[:：]?\s*([0-9A-Za-z]{4,20})/.exec(text);
+        const paid = /결제\s*일시\s*[:：]?\s*(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})\s+(\d{1,2}):(\d{2})/.exec(text);
+        const paidAt = (paid && kstMs(paid[1], paid[2], paid[3], paid[4], paid[5])) || date.getTime();
         result.ledger = {
           id: baseId,
           date: mailYmd,
@@ -370,14 +449,17 @@ function parseMail(mail, opt) {
           desc,
           category,
           place,
-          method: detectMethod(text, fromStr, opt.defaultMethod),
+          method,
           author: opt.author,
           confirmed: false,
           statusFixed: evalFixedStatus(category),
           statusLiving: evalLivingStatus(category),
           source: 'naver-mail',
           srcId,
-          needsReview
+          needsReview,
+          paidAt,
+          ...(approval ? { approvalNo: approval[1] } : {}),
+          ...(items.length ? { items } : {})
         };
       } else {
         result.reason = 'amount_out_of_range';
@@ -427,38 +509,84 @@ function parseMail(mail, opt) {
  * Firebase 목록 노드에 병합 (읽기는 배열·객체 모두 지원, 저장 형식은 호출부에서 앱과 동일하게 결정)
  * - srcId 중복 / (가계부) 같은 날짜+같은 금액 / (일정) 같은 날짜+같은 제목 → 건너뜀
  */
+const normPlace = (v) => String(v || '').replace(/\(주\)|㈜|주식회사|\s/g, '').toLowerCase();
+const DUP_WINDOW_MS = 30 * 60000;
+
+/* 가계부 중복 판정. 메일끼리는 사용처 + 결제 시각(±30분)까지 보고, 문자·수기·음성 등은 기존 규칙(날짜 + 금액) */
+function findLedgerDup(arr, it) {
+  const amt = Number(it.amount);
+  for (const x of arr) {
+    if (!x || x.date !== it.date || Number(x.amount) !== amt) continue;
+    if (x.source !== 'naver-mail' || it.source !== 'naver-mail') return x;
+    if (normPlace(x.place) !== normPlace(it.place)) continue;
+    if (x.paidAt && it.paidAt && Math.abs(Number(x.paidAt) - Number(it.paidAt)) > DUP_WINDOW_MS) continue;
+    return x;
+  }
+  return null;
+}
+
+/* 같은 결제의 메일이 또 왔을 때: 새 항목은 만들지 않고 빠진 정보만 보강 */
+function enrichLedger(x, it) {
+  x.mailSrcIds = Array.from(new Set([...(Array.isArray(x.mailSrcIds) ? x.mailSrcIds : []), it.srcId].filter(Boolean)));
+  if (x.source === 'sms') {
+    /* 문자로 먼저 등록한 건은 메일의 상품명만 보강 */
+    if (!x.confirmed && !x.mailSrcId) {
+      x.desc = it.desc;
+      x.mailSrcId = it.srcId;
+      if (x.category === '기타' && it.category && it.category !== '기타') {
+        x.category = it.category;
+        x.statusFixed = it.statusFixed;
+        x.statusLiving = it.statusLiving;
+      }
+    }
+    if (it.items && !x.items) x.items = it.items;
+    return;
+  }
+  if (x.source !== 'naver-mail') return;
+  if (it.items && !x.items) {
+    x.items = it.items;
+    if (!x.confirmed) {
+      x.desc = it.desc;
+      if (x.category === '기타' && it.category && it.category !== '기타') {
+        x.category = it.category;
+        x.statusFixed = it.statusFixed;
+        x.statusLiving = it.statusLiving;
+      }
+    }
+  }
+  if (it.approvalNo && !x.approvalNo) x.approvalNo = it.approvalNo;
+  if (it.paidAt && (!x.paidAt || (it.approvalNo && !x.approvalNo))) x.paidAt = it.paidAt;
+  if (!x.confirmed && it.method === '토스' && x.method !== '토스' && normPlace(x.place) === normPlace(it.place) && normPlace(it.place) === '쿠팡') x.method = '토스';
+  if (!x.confirmed && x.needsReview && !it.needsReview && it.items) x.needsReview = false;
+}
+
 function mergeItems(current, newItems, max, kind) {
   const arr = current
     ? (Array.isArray(current) ? current : Object.values(current)).filter((x) => x && typeof x === 'object')
     : [];
-  const srcIds = new Set(arr.flatMap((x) => [x.srcId, x.mailSrcId]).filter(Boolean));
+  const srcIds = new Set(arr.flatMap((x) => [x.srcId, x.mailSrcId, ...(Array.isArray(x.mailSrcIds) ? x.mailSrcIds : [])]).filter(Boolean));
   const ids = new Set(arr.map((x) => String(x.id)));
-  const dupKeys = new Set(arr.map((x) => (kind === 'ledger' ? `${x.date}|${Number(x.amount)}` : `${x.date}|${x.title}`)));
+  const dupKeys = new Set(arr.map((x) => (kind === 'ledger' ? '' : `${x.date}|${x.title}`)));
   const stats = { added: 0, dupSrc: 0, dupContent: 0 };
   for (const it of newItems) {
     if (srcIds.has(it.srcId)) { stats.dupSrc++; continue; }
-    const k = kind === 'ledger' ? `${it.date}|${Number(it.amount)}` : `${it.date}|${it.title}`;
-    if (dupKeys.has(k)) {
-      /* 문자로 먼저 등록한 건은 새로 만들지 않고 메일의 상품명만 보강 */
-      const sms = kind === 'ledger' && arr.find((x) => x.source === 'sms' && !x.confirmed && !x.mailSrcId && `${x.date}|${Number(x.amount)}` === k);
-      if (sms) {
-        sms.desc = it.desc;
-        sms.mailSrcId = it.srcId;
-        if (sms.category === '기타' && it.category && it.category !== '기타') {
-          sms.category = it.category;
-          sms.statusFixed = it.statusFixed;
-          sms.statusLiving = it.statusLiving;
-        }
+    if (kind === 'ledger') {
+      const dup = findLedgerDup(arr, it);
+      if (dup) {
+        enrichLedger(dup, it);
         srcIds.add(it.srcId);
+        stats.dupContent++;
+        continue;
       }
-      stats.dupContent++;
-      continue;
+    } else {
+      const k = `${it.date}|${it.title}`;
+      if (dupKeys.has(k)) { stats.dupContent++; continue; }
+      dupKeys.add(k);
     }
     let id = Number(it.id) || Date.now();
     while (ids.has(String(id))) id++;
     ids.add(String(id));
     srcIds.add(it.srcId);
-    dupKeys.add(k);
     arr.push({ ...it, id });
     stats.added++;
   }
@@ -760,6 +888,61 @@ function selfTest() {
     && m1.list.length === 2 && new Set(m1.list.map((x) => x.id)).size === 2 && Array.isArray(m1.list);
   console.log(`${m1ok ? '✅' : '❌'} 병합: 내용중복/ID충돌/srcId중복 처리`);
   if (!m1ok) fail++;
+
+  // 쿠팡 주문 메일 + KICC 결제 메일 (같은 결제 1건, 2026-12-19 21:23)
+  const row = (n, u, q, t) => `<tr><td>${n}</td><td>${u}원</td><td>${q}</td><td>${t}원</td><td>쿠팡(주)</td></tr>`;
+  const cpHtml = '<p>구매하신 내역을 확인해 주세요!</p><table><tr><td>구매 상세내역</td><td>쿠팡가</td><td>수량</td><td>구매금액</td><td>판매자</td></tr>'
+    + row('상하목장 베이비 유기농 요거트 딸기 바나나, 85g, 4개', '4,400', 1, '4,400')
+    + row('국내산 가지, 1개, 1개입', '1,750', 1, '1,750')
+    + row('상하농원 동물복지 유정란, 15구, 1개', '10,770', 1, '10,770')
+    + row('국내산 애호박, 1개입, 1개', '2,930', 1, '2,930')
+    + '</table><h3>결제 정보</h3><table><tr><td>상품 가격</td><td>19,850원</td></tr><tr><td>배송비</td><td>0원</td></tr><tr><td>토스뱅크카드쿠페이(카드) / 일시불</td><td>19,850원</td></tr><tr><td>총 결제금액</td><td>19,850원</td></tr></table>';
+  const kiccHtml = '<p>김*세님, 쿠팡(주)에서 2026/12/19 21:23에 결제하신 내역입니다.</p><table><tr><td>구매자명</td><td>김*세님</td></tr><tr><td>상품명</td><td>상하목장 베이비 유기농 요거트 딸기 바나</td></tr><tr><td>결제일시</td><td>2026/12/19 21:23</td></tr><tr><td>결제수단</td><td>신용카드</td></tr><tr><td>승인번호</td><td>09202102</td></tr><tr><td>결제기관</td><td>하나카드</td></tr><tr><td>상품금액</td><td>19,850원</td></tr><tr><td>할부개월</td><td>0</td></tr></table><h4>상점정보</h4><table><tr><td>상호</td><td>쿠팡(주)</td></tr></table>';
+  const cpMail = { subject: '[쿠팡] 김*세님 주문하신 내역을 확인해주세요.', fromName: '쿠팡', fromAddr: 'noreply@e.coupang.com', text: htmlToText(cpHtml), date: new Date('2026-12-19T21:23:30+09:00'), messageId: 'cp-1' };
+  const kiMail = { subject: '김*세님, 쿠팡(주)에서 [신용카드]결제하신 내역입니다.', fromName: '한국정보통신 KICC', fromAddr: 'easypay_noreply@kicc.co.kr', text: htmlToText(kiccHtml), date: new Date('2026-12-19T21:28:10+09:00'), messageId: 'ki-1' };
+  const cp = parseMail(cpMail, opt);
+  const ki = parseMail(kiMail, opt);
+  const cpok = cp.kind === 'payment' && cp.ledger && cp.ledger.amount === 19850 && cp.ledger.place === '쿠팡' && cp.ledger.method === '토스'
+    && Array.isArray(cp.ledger.items) && cp.ledger.items.length === 4 && cp.ledger.items[2].total === 10770
+    && cp.ledger.desc === '📧 상하목장 베이비 유기농 요거트 딸기 바나나 외 3건' && !cp.ledger.needsReview && cp.ledger.category === '식비' && cp.ledger.date === '2026-12-19';
+  console.log(`${cpok ? '✅' : '❌'} 쿠팡 주문 메일: 품목 4건·총액·토스·식비`);
+  if (!cpok) { fail++; console.log(`   ${JSON.stringify({ kind: cp.kind, ledger: cp.ledger, reason: cp.reason })}`); }
+  const kiok = ki.kind === 'payment' && ki.ledger && ki.ledger.amount === 19850 && ki.ledger.place === '쿠팡' && ki.ledger.method === '토스'
+    && ki.ledger.approvalNo === '09202102' && ki.ledger.paidAt === Date.parse('2026-12-19T21:23:00+09:00') && !ki.ledger.needsReview && !ki.ledger.items;
+  console.log(`${kiok ? '✅' : '❌'} KICC 결제 메일: 쿠팡·토스·승인번호·결제시각`);
+  if (!kiok) { fail++; console.log(`   ${JSON.stringify({ kind: ki.kind, ledger: ki.ledger, reason: ki.reason })}`); }
+  if (cp.ledger && ki.ledger) {
+    const A = mergeItems([], [{ ...cp.ledger }, { ...ki.ledger }], 2000, 'ledger');
+    const aok = A.list.length === 1 && A.stats.added === 1 && A.stats.dupContent === 1 && A.list[0].items.length === 4 && A.list[0].approvalNo === '09202102';
+    console.log(`${aok ? '✅' : '❌'} 병합: 쿠팡 메일 → KICC 메일 (1건, 품목+승인번호)`);
+    if (!aok) { fail++; console.log(`   ${JSON.stringify(A)}`); }
+    const B = mergeItems([], [{ ...ki.ledger }, { ...cp.ledger }], 2000, 'ledger');
+    const bok = B.list.length === 1 && B.list[0].items && B.list[0].items.length === 4 && B.list[0].approvalNo === '09202102' && B.list[0].desc === cp.ledger.desc && B.list[0].method === '토스';
+    console.log(`${bok ? '✅' : '❌'} 병합: KICC 메일 → 쿠팡 메일 (순서 무관, 품목 보강)`);
+    if (!bok) { fail++; console.log(`   ${JSON.stringify(B)}`); }
+    const C = mergeItems(A.list, [{ ...cp.ledger }, { ...ki.ledger }], 2000, 'ledger');
+    const cok = C.list.length === 1 && C.stats.added === 0;
+    console.log(`${cok ? '✅' : '❌'} 병합: 같은 메일 재실행 시 추가 0건`);
+    if (!cok) { fail++; console.log(`   ${JSON.stringify(C.stats)}`); }
+    const other = { ...ki.ledger, srcId: 'other', place: '컬리', id: 1 };
+    const later = { ...ki.ledger, srcId: 'later', paidAt: ki.ledger.paidAt + 3 * 3600000, id: 2 };
+    const D = mergeItems([], [{ ...cp.ledger }, other, later], 2000, 'ledger');
+    const dok = D.list.length === 3;
+    console.log(`${dok ? '✅' : '❌'} 병합: 같은 날 같은 금액이어도 다른 사용처·3시간 뒤 결제는 별건`);
+    if (!dok) { fail++; console.log(`   ${JSON.stringify(D.stats)}`); }
+  }
+  const sumBad = parseMail({ ...cpMail, text: htmlToText(cpHtml.replace('10,770원</td><td>1</td><td>10,770원', '10,770원</td><td>1</td><td>10,770원').replace('2,930원</td><td>1</td><td>2,930원', '2,930원</td><td>1</td><td>2,930원').replace('<td>19,850원</td></tr><tr><td>배송비', '<td>20,850원</td></tr><tr><td>배송비').replace('총 결제금액</td><td>19,850원', '총 결제금액</td><td>20,850원')), messageId: 'cp-bad' }, opt);
+  const sbok = sumBad.ledger && sumBad.ledger.amount === 20850 && sumBad.ledger.needsReview === true && /❓/.test(sumBad.ledger.desc);
+  console.log(`${sbok ? '✅' : '❌'} 품목 합계와 총액이 다르면 확인 필요(❓)`);
+  if (!sbok) fail++;
+  const ship = parseMail({ ...cpMail, text: htmlToText(cpHtml.replace('<td>배송비</td><td>0원</td>', '<td>배송비</td><td>3,000원</td>').replace('총 결제금액</td><td>19,850원', '총 결제금액</td><td>22,850원')), messageId: 'cp-ship' }, opt);
+  const shok = ship.ledger && ship.ledger.amount === 22850 && ship.ledger.needsReview === false;
+  console.log(`${shok ? '✅' : '❌'} 배송비 포함 총액은 정상 처리`);
+  if (!shok) fail++;
+  const nonCoupang = parseMail({ ...kiMail, subject: '김*세님, 컬리(주)에서 [신용카드]결제하신 내역입니다.', text: kiMail.text.replace(/쿠팡\(주\)/g, '컬리(주)'), messageId: 'ki-2' }, opt);
+  const ncok = nonCoupang.ledger && nonCoupang.ledger.place === '컬리' && nonCoupang.ledger.method === '신용카드';
+  console.log(`${ncok ? '✅' : '❌'} 쿠팡 외 결제의 하나카드는 기존 규칙(신용카드) 유지`);
+  if (!ncok) { fail++; console.log(`   ${JSON.stringify(nonCoupang.ledger)}`); }
 
   // auto 조회 기간
   const D = 86400000;
